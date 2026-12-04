@@ -994,7 +994,11 @@ if ($vue === 'activite') {
     // Ensemble des courtiers iframeurs = groupe GP (MCJ inclus).
     $gp = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
                         WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?", array($debut));
-    $A = activiteCalcul($mcj, $now);
+    // GP d'abord : sa saisonnalité de l'an dernier (le marché) sert aussi au modèle de MCJ, sans historique N-1.
+    // Calibration des fourchettes mise en cache pour la journée (hors public_html).
+    $cacheCal = function ($qui) use ($now) { return dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/' . $qui . '-' . date('Y-m-d', $now) . '.json'; };
+    $G = activiteCalcul($gp, $now, null, $cacheCal('gp'));
+    $A = activiteCalcul($mcj, $now, $G['comptes'], $cacheCal('mcj'));
 
     // ── Période choisie : iframeurs aux mêmes dates l'an dernier (détail par iframeur) et cette année ──
     $debN1 = date('Y-m-d', actAnMoins1(strtotime($date_deb)));
@@ -1035,7 +1039,6 @@ if ($vue === 'activite') {
     $nbPer = count($gidsPer);
     $joursEcoules = 0;
     for ($x = strtotime($date_deb); $x <= strtotime(min($date_fin, date('Y-m-d', $now))); $x = actDecale($x, 1)) { $joursEcoules++; }
-    $G = activiteCalcul($gp, $now);
     $P = $A['periodes']; $PG = $G['periodes'];
     $mcjN1 = $P['annee']['n1Total'] > 0; // MCJ a-t-il un historique l'an dernier ?
 
@@ -1050,6 +1053,9 @@ if ($vue === 'activite') {
         return '<span class="ac-evol ' . ($e >= 0 ? 'ac-bon' : 'ac-mauvais') . '">' . ($e >= 0 ? '▲ +' : '▼ ') . $e . ' % ' . h($lib) . '</span>';
     };
     $part = function ($a, $b) { return $b > 0 ? number_format($a / $b * 100, 1, ',', ' ') . ' %' : '—'; };
+    $fourch = function ($f) use ($nbTxt) { return $f ? 'entre ' . $nbTxt($f[0]) . ' et ' . $nbTxt($f[1]) : ''; };
+    $pct = function ($v, $dec = 0) { return number_format($v * 100, $dec, ',', ' ') . ' %'; };
+    $jCourt = array(1 => 'lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim');
     $heure = date('G\hi', $now);
     $an = (int) date('Y', $now); $an1 = $an - 1;
     $moisCourant = $mNom[(int) date('n', $now)];
@@ -1099,6 +1105,23 @@ if ($vue === 'activite') {
     .ac-top li{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid #eef0f4;counter-increment:rang}
     .ac-top li span:before{content:counter(rang) ". ";color:#898781}
     .ac-top li b{font-variant-numeric:tabular-nums}
+    .ac-fourch{font-size:13px;margin:0 0 6px;color:#52514e} .ac-une .ac-fourch{color:rgba(255,255,255,.88)}
+    .ac-modele{margin-top:16px}
+    .ac-tab{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+    .ac-tab th,.ac-tab td{text-align:left;vertical-align:top;padding:8px 10px;border:0;border-bottom:1px solid #eef0f4;white-space:normal;line-height:1.5}
+    .ac-tab th{font-size:12px;color:#52514e;font-weight:650;background:none}
+    .ac-tab td:first-child{color:#52514e;width:22%}
+    .ac-tab td:nth-child(2),.ac-tab td:nth-child(3){width:39%}
+    .ac-tab small{color:#898781}
+    @media (max-width:700px){
+      .ac-tab thead{display:none}
+      .ac-tab tr,.ac-tab td{display:block;width:auto!important}
+      .ac-tab tr{padding:8px 0;border-bottom:1px solid #eef0f4}
+      .ac-tab td{border:0;padding:2px 0}
+      .ac-tab td:first-child{font-weight:650;color:#0b0b0b}
+      .ac-tab td:nth-child(2):before{content:"MCJ : ";color:#52514e;font-weight:650}
+      .ac-tab td:nth-child(3):before{content:"Tous les iframeurs : ";color:#52514e;font-weight:650}
+    }
     @media (max-width:900px){.ac-resume{grid-template-columns:repeat(2,minmax(0,1fr))}.ac-n1grille{grid-template-columns:minmax(0,1fr)}}
     @media (max-width:1100px){.ac-cartes{grid-template-columns:repeat(2,minmax(0,1fr))}.ac-graphes{grid-template-columns:minmax(0,1fr)}}
     @media (max-width:600px){.ac-cartes{grid-template-columns:minmax(0,1fr)}}
@@ -1118,8 +1141,8 @@ if ($vue === 'activite') {
                 <div><b><?php echo $nbTxt($IF['totN1']); ?></b><span>contrats l'an dernier sur la période</span></div>
                 <div><b><?php echo $IF['jours'] ? number_format($IF['totN1'] / $IF['jours'], 1, ',', ' ') : '0'; ?></b><span>par jour en moyenne</span></div>
                 <div><b><?php echo $IF['actifs']; ?></b><span>iframeurs actifs</span></div>
-                <div><b><?php echo $nbTxt($IF['totN']); ?></b><span>cette année sur les jours déjà passés
-                    (<?php echo $nbTxt($IF['totN1ADate']); ?> l'an dernier aux mêmes dates)</span>
+                <div><b><?php echo $nbTxt($IF['totN']); ?></b><span>cette année jusqu'à maintenant
+                    (<?php echo $nbTxt($IF['totN1ADate']); ?> l'an dernier aux mêmes dates, jusqu'à la même heure)</span>
                     <?php echo $evol($IF['totN'], $IF['totN1ADate'], 'vs ' . $an1); ?></div>
             </div>
             <div class="ac-n1grille">
@@ -1152,19 +1175,24 @@ if ($vue === 'activite') {
             <div class="ac-carte<?php echo $i === 0 ? ' ac-une' : ''; ?>">
                 <div class="ac-lib"><?php echo h($t[0]); ?></div>
                 <div class="ac-date"><?php echo h($t[1]); ?></div>
-                <?php if ($annee): ?>
+                <?php if ($annee || $v['prevision'] === null): ?>
                     <div class="ac-val"><?php echo $nbTxt($v['reel']); ?> <small>contrat<?php echo $s($v['reel']); ?> MCJ</small></div>
                     <div class="ac-ligne">réalisé<?php echo $s($v['reel']); ?> <?php echo h($t[2]); ?></div>
+                    <?php if ($v['prevision'] !== null): ?>
+                    <div class="ac-fourch">Prévu au 31 décembre : <b><?php echo $nbTxt($v['prevision']); ?></b> (<?php echo $fourch($v['fourchette']); ?>, 80 % de chances)</div>
+                    <?php endif; ?>
                 <?php else: ?>
                     <div class="ac-val"><?php echo $nbTxt($v['prevision']); ?> <small>contrat<?php echo $s($v['prevision']); ?> MCJ prévu<?php echo $s($v['prevision']); ?></small></div>
+                    <div class="ac-fourch">80 % de chances <?php echo $fourch($v['fourchette']); ?></div>
                     <div class="ac-ligne"><strong><?php echo $nbTxt($v['reel']); ?></strong> réalisé<?php echo $s($v['reel']); ?> <?php echo h($t[2]); ?></div>
                 <?php endif; ?>
                 <?php if ($mcjN1): ?>
-                    <?php echo $evol($annee ? $v['reel'] : $v['prevision'], $annee ? $v['n1Moment'] : $v['n1Total'], 'vs MCJ ' . $an1); ?>
+                    <?php echo $annee ? $evol($v['reel'], $v['n1Moment'], 'vs MCJ ' . $an1) : ($v['prevision'] !== null ? $evol($v['prevision'], $v['n1Total'], 'vs MCJ ' . $an1) : ''); ?>
                 <?php endif; ?>
                 <div class="ac-gp">
                     Tous les iframeurs : <b><?php echo $nbTxt($g['reel']); ?></b> <?php echo h($t[2]); ?>
-                    <?php if (!$annee): ?> · <b><?php echo $nbTxt($g['prevision']); ?></b> prévus<?php endif; ?><br>
+                    <?php if ($g['prevision'] !== null): ?> · <b><?php echo $nbTxt($g['prevision']); ?></b> prévus<?php echo $annee ? ' au 31/12' : ''; ?>
+                        <small>(<?php echo $fourch($g['fourchette']); ?>)</small><?php endif; ?><br>
                     Il y a un an : <b><?php echo $nbTxt($g['n1Moment']); ?></b> <?php echo h($t[3]); ?><br>
                     <?php echo $evol($g['reel'], $g['n1Moment'], 'marché vs ' . $an1); ?>
                     <div class="ac-part"><span>Part de MCJ</span><strong><?php echo $part($v['reel'], $g['reel']); ?></strong></div>
@@ -1178,17 +1206,17 @@ if ($vue === 'activite') {
             <section class="ac-carte">
                 <h3>MCJ aujourd'hui, heure par heure</h3>
                 <p class="ac-sous">Contrats cumulés depuis minuit</p>
-                <div class="ac-graph"><canvas id="acHeures" role="img" aria-label="Contrats MCJ cumulés aujourd'hui heure par heure, comparés à un jour habituel"></canvas></div>
+                <div class="ac-graph"><canvas id="acHeures" role="img" aria-label="Contrats MCJ cumulés aujourd'hui heure par heure, comparés à la journée attendue par le modèle"></canvas></div>
             </section>
             <?php endif; ?>
             <section class="ac-carte">
                 <h3>MCJ en <?php echo h($moisCourant); ?>, jour par jour</h3>
-                <p class="ac-sous">Contrats cumulés depuis le 1er du mois</p>
+                <p class="ac-sous">Contrats cumulés depuis le 1er du mois · zone claire : fourchette à 80 %</p>
                 <div class="ac-graph"><canvas id="acMois" role="img" aria-label="Contrats MCJ cumulés du mois, réel puis prévision"></canvas></div>
             </section>
             <section class="ac-carte">
                 <h3>Iframeurs GP en <?php echo h($moisCourant); ?> : <?php echo $an; ?> vs <?php echo $an1; ?></h3>
-                <p class="ac-sous">Contrats cumulés de tous les iframeurs, depuis le 1er du mois</p>
+                <p class="ac-sous">Contrats cumulés de tous les iframeurs, depuis le 1er du mois · zone claire : fourchette à 80 %</p>
                 <div class="ac-graph"><canvas id="acMarche" role="img" aria-label="Contrats cumulés de tous les iframeurs ce mois-ci, comparés au même mois l'an dernier"></canvas></div>
             </section>
             <section class="ac-carte">
@@ -1198,8 +1226,74 @@ if ($vue === 'activite') {
             </section>
         </div>
 
+        <section class="ac-carte ac-modele">
+            <h3>Comment la prévision est calculée</h3>
+            <p class="ac-sous">Modèle statistique recalculé à chaque affichage · sa précision est mesurée en le faisant prévoir les 4 dernières semaines sans les connaître</p>
+            <table class="ac-tab">
+                <thead><tr><th></th><th>MCJ</th><th>Tous les iframeurs</th></tr></thead>
+                <tbody>
+                <?php
+                $lignes = array();
+                foreach (array('mcj' => $A, 'gp' => $G) as $qui => $X) {
+                    $md = $X['modele'];
+                    if (!$md['ok']) {
+                        $lignes['hist'][$qui] = $md['jours'] . ' jour' . $s($md['jours']) . ' d\'activité : il en faut ' . PREV_MIN_JOURS . ' pour prévoir';
+                        foreach (array('sem', 'tend', 'saison', 'phi', 'auj', 'cal', 'prec') as $c) { $lignes[$c][$qui] = '—'; }
+                        continue;
+                    }
+                    $lignes['hist'][$qui] = $md['jours'] . ' jours (régression de Poisson)';
+                    $sem = array(); foreach ($md['semaine'] as $d => $f) { $sem[] = $jCourt[$d] . ' <b>' . round($f * 100) . '</b>'; }
+                    $lignes['sem'][$qui] = implode(' · ', $sem);
+                    $va = $md['validation'];
+                    if ($md['tendance'] !== null) {
+                        $lignes['tend'][$qui] = '<b>' . ($md['tendance'] >= 0 ? '+' : '') . number_format($md['tendance'] * 100, 1, ',', ' ') . ' % par semaine</b>'
+                            . ' <small>(|t| = ' . number_format(abs($md['t']), 1, ',', ' ') . ($va && $va['origines'] >= 2 ? ', confirmée en validation glissante' : '') . ' ; amortie dans le futur)</small>';
+                    } elseif ($va && $va['origines'] >= 2) {
+                        $lignes['tend'][$qui] = 'non retenue <small>(|t| = ' . number_format(abs($md['t']), 1, ',', ' ') . ', mais elle aurait moins bien prévu les 4 dernières semaines : erreur quadratique '
+                            . $nbTxt($va['eqmAvec']) . ' contre ' . $nbTxt($va['eqmSans']) . ' sans tendance)</small>';
+                    } else {
+                        $lignes['tend'][$qui] = 'non significative <small>(|t| = ' . number_format(abs((float) $md['t']), 1, ',', ' ') . ' &lt; 2)</small>';
+                    }
+                    $lignes['saison'][$qui] = !$md['saison'] ? 'non (pas d\'historique l\'an dernier)'
+                        : ($qui === 'mcj' ? 'celle des iframeurs l\'an dernier' : 'celle de l\'an dernier');
+                    $nv = $md['niveau'];
+                    $lignes['phi'][$qui] = 'par jour : φ = <b>' . number_format($md['phi'], 2, ',', ' ') . '</b> <small>(variance = φ × moyenne)</small>';
+                    if ($nv && $nv['s2'] > 0) {
+                        $lignes['phi'][$qui] .= '<br>d\'une semaine à l\'autre : ± <b>' . $pct(sqrt($nv['s2'])) . '</b> autour du modèle, corrélation ρ = <b>' . number_format($nv['rho'], 2, ',', ' ') . '</b> avec la semaine suivante'
+                            . ($nv['r0'] !== null ? '<br><small>7 derniers jours : ' . ($nv['r0'] >= 0 ? '+' : '') . $pct($nv['r0']) . ' par rapport au modèle → 7 prochains jours corrigés de '
+                            . ($nv['rho'] * $nv['L0'] >= 0 ? '+' : '') . $pct($nv['rho'] * $nv['L0'], 1) . '</small>' : '');
+                    } else {
+                        $lignes['phi'][$qui] .= '<br>d\'une semaine à l\'autre : pas de variation au-delà du hasard journalier';
+                    }
+                    $au = $md['aujourdhui'];
+                    $lignes['auj'][$qui] = 'modèle <b>' . number_format($au['mu'], 1, ',', ' ') . '</b> ; à ' . $heure . ', ' . $pct($au['part']) . ' d\'une journée habituelle est passée'
+                        . ' → estimation = ' . $pct(1 - $au['poidsObs']) . ' modèle + ' . $pct($au['poidsObs']) . ' rythme observé';
+                    $cl = $md['calibration'];
+                    $lignes['cal'][$qui] = !$cl || !$cl['n7'] ? 'pas encore assez d\'historique (facteur 1)'
+                        : 'écarts réels du modèle sur ' . $cl['n7'] . ' semaines passées : fourchettes × <b>' . number_format($cl['k7'], 2, ',', ' ') . '</b> à 7 jours, × <b>'
+                          . number_format($cl['k28'], 2, ',', ' ') . '</b> à 28 jours <small>(1 = le modèle était déjà juste)</small>';
+                    $pr = $md['precision'];
+                    $lignes['prec'][$qui] = $pr === null ? 'pas encore assez d\'historique'
+                        : 'écart moyen <b>' . $pct($pr['ecart'], 1) . '</b> sur le total de la semaine · <b>' . round($pr['couverture'] * 28) . '</b> jours sur 28 et <b>'
+                          . $pr['semainesDans'] . '</b> semaine' . $s($pr['semainesDans']) . ' sur 4 dans la fourchette à 80 %';
+                }
+                $libLignes = array('hist' => 'Historique utilisé', 'sem' => 'Effet du jour (lundi = 100)', 'tend' => 'Tendance', 'saison' => 'Saisonnalité',
+                                   'phi' => 'Variabilité', 'auj' => 'Aujourd\'hui', 'cal' => 'Calibration des fourchettes', 'prec' => 'Précision mesurée');
+                foreach ($libLignes as $c => $lib): ?>
+                    <tr><td><?php echo h($lib); ?></td><td><?php echo $lignes[$c]['mcj']; ?></td><td><?php echo $lignes[$c]['gp']; ?></td></tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </section>
+
         <p class="ac-pied">Iframeurs : apporteurs du groupe GP (jl_app.lettrage = 'GP'), MCJ inclus.
-            Prévision : ce qui est déjà fait + ce qui se fait d'habitude ensuite (moyenne des <?php echo ACT_REF; ?> mêmes jours de la semaine précédents)<?php echo $A['avecHeure'] ? ', ajustée au rythme de la journée' : ''; ?>.
+            Prévision : régression de Poisson des contrats par jour sur les 12 dernières semaines — log E[N] = constante + effet du jour de la semaine
+            + tendance (gardée seulement si elle est significative, |t| ≥ 2, et si elle prévoit mieux les 4 dernières semaines en validation glissante ; amortie de 2 % par jour dans le futur)
+            + saisonnalité de l'an dernier.
+            Effet semaine autocorrélé (AR(1)) : une semaine au-dessus du modèle annonce une semaine suivante plutôt au-dessus, avec une corrélation ρ estimée.
+            En cours de journée, la prévision du jour est mise à jour par ce qui est déjà fait (loi Gamma–Poisson).
+            Fourchette à 80 % : 8 chances sur 10 que le résultat final y tombe (aléa de chaque jour, effet semaine et incertitude du modèle comprises),
+            élargie si besoin d'après les erreurs que le modèle aurait réellement commises sur les 20 semaines précédentes.
             « Il y a un an » : même jour de la semaine il y a 52 semaines (jour, semaine), même mois civil (mois, année).</p>
     </div>
 
@@ -1213,15 +1307,33 @@ if ($vue === 'activite') {
         Chart.defaults.locale = 'fr-FR'; // séparateur de milliers français sur les axes
         Chart.defaults.color = '#898781';
         var tip = { backgroundColor: '#fff', titleColor: '#52514e', bodyColor: '#0b0b0b', borderColor: 'rgba(11,11,11,.12)', borderWidth: 1, padding: 10,
-                    filter: function (it) { return it.raw !== null && it.parsed.y !== null; } };
-        var legende = { position: 'bottom', labels: { usePointStyle: true, pointStyle: 'line', boxWidth: 18 } };
+                    filter: function (it) { return it.raw !== null && it.parsed.y !== null && it.dataset.bande !== 'bas'; } };
+        var legende = { position: 'bottom', labels: { usePointStyle: true, pointStyle: 'line', boxWidth: 18, filter: function (it) { return it.text !== ''; },
+            // La fourchette s'affiche en carré plein (les courbes en trait).
+            generateLabels: function (ch) {
+                return Chart.defaults.plugins.legend.labels.generateLabels(ch).map(function (it) {
+                    var d = ch.data.datasets[it.datasetIndex];
+                    if (d && d.bande === 'haut') { it.pointStyle = 'rect'; it.fillStyle = BLEU + '55'; it.strokeStyle = BLEU + '55'; it.lineWidth = 0; }
+                    return it;
+                });
+            } } };
         var ligne = function (label, data, coul, pointille, epais) {
             return { label: label, data: data, borderColor: coul, backgroundColor: coul, borderWidth: epais || 2, borderDash: pointille ? [6, 5] : [],
                      pointRadius: 0, pointHoverRadius: 4, tension: 0.2, spanGaps: false };
         };
         var axeY = { beginAtZero: true, border: { display: false }, grid: { color: '#e1e0d9' }, ticks: { precision: 0 } };
         var axeX = { grid: { display: false }, border: { color: '#c3c2b7' }, ticks: { autoSkip: true, maxTicksLimit: 16 } };
-        var nombre = function (c) { return ' ' + c.dataset.label + ' : ' + Math.round(c.parsed.y).toLocaleString('fr-FR'); };
+        var fr = function (v) { return Math.round(v).toLocaleString('fr-FR'); };
+        var nombre = function (c) {
+            if (c.dataset.bande === 'haut') { return ' Fourchette 80 % : ' + fr(c.chart.data.datasets[c.datasetIndex - 1].data[c.dataIndex]) + ' à ' + fr(c.parsed.y); }
+            return ' ' + c.dataset.label + ' : ' + fr(c.parsed.y);
+        };
+        // Fourchette à 80 % : zone remplie entre la borne basse et la borne haute.
+        var bande = function (bas, haut, coul) {
+            return [{ label: '', data: bas, bande: 'bas', borderWidth: 0, pointRadius: 0, pointHoverRadius: 0, tension: 0.2, fill: false },
+                    { label: 'Fourchette 80 %', data: haut, bande: 'haut', borderWidth: 0, borderColor: coul + '2e', backgroundColor: coul + '2e',
+                      pointStyle: 'rect', pointRadius: 0, pointHoverRadius: 0, tension: 0.2, fill: '-1' }];
+        };
         var options = function (titre) {
             return { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
                      plugins: { legend: legende, tooltip: Object.assign({}, tip, { callbacks: { title: titre, label: nombre } }) },
@@ -1231,7 +1343,7 @@ if ($vue === 'activite') {
 
         if (document.getElementById('acHeures')) {
             var dsH = [ligne('Aujourd\'hui', H.reel, BLEU, false, 2.5), ligne('Prévision', H.prevision, BLEU, true),
-                       ligne(<?php echo json_encode(ucfirst($jSem[(int) date('N', $now)]) . ' habituel'); ?>, H.habituel, GRIS)];
+                       ligne(<?php echo json_encode('Attendu un ' . $jSem[(int) date('N', $now)] . ' (modèle)'); ?>, H.attendu, GRIS)];
             if (mcjN1) { dsH.push(ligne('Un an avant', H.n1, ORANGE)); }
             var oH = options(function (it) { var x = it[0].parsed.x, h = Math.floor(x), m = Math.round((x - h) * 60); return h + 'h' + (m ? String(m).padStart(2, '0') : ''); });
             oH.interaction = { mode: 'nearest', axis: 'x', intersect: false };
@@ -1239,13 +1351,13 @@ if ($vue === 'activite') {
             new Chart(document.getElementById('acHeures'), { type: 'line', data: { datasets: dsH }, options: oH });
         }
 
-        var dsM = [ligne('Réel', M.reel, BLEU, false, 2.5), ligne('Prévision', M.prevision, BLEU, true)];
+        var dsM = [ligne('Réel', M.reel, BLEU, false, 2.5), ligne('Prévision', M.prevision, BLEU, true)].concat(bande(M.bas, M.haut, BLEU));
         if (mcjN1) { dsM.push(ligne(<?php echo json_encode(ucfirst($moisCourant) . ' ' . $an1); ?>, M.n1, ORANGE)); }
         new Chart(document.getElementById('acMois'), { type: 'line', data: { labels: M.labels, datasets: dsM }, options: options(leJour) });
 
         new Chart(document.getElementById('acMarche'), { type: 'line', data: { labels: MG.labels, datasets: [
-            ligne(<?php echo json_encode((string) $an); ?>, MG.reel, BLEU, false, 2.5), ligne('Prévision', MG.prevision, BLEU, true),
-            ligne(<?php echo json_encode((string) $an1); ?>, MG.n1, ORANGE) ] }, options: options(leJour) });
+            ligne(<?php echo json_encode((string) $an); ?>, MG.reel, BLEU, false, 2.5), ligne('Prévision', MG.prevision, BLEU, true) ]
+            .concat(bande(MG.bas, MG.haut, BLEU)).concat([ligne(<?php echo json_encode((string) $an1); ?>, MG.n1, ORANGE)]) }, options: options(leJour) });
 
         var parts = <?php echo json_encode($partVal); ?>;
         var oP = options(null);
@@ -1294,22 +1406,60 @@ if ($vue === 'previsionnel') {
     $pv = array('annee' => $an, 'mc' => (int) date('n'), 'jc' => (int) date('j'), 'jm' => (int) date('t'),
                 'retroN' => $zeros, 'retroP' => $zeros, 'depN' => $zeros, 'depP' => $zeros, 'qonto' => false, 'solde' => null);
 
-    // Rétro mensuelle N et N-1 (même calcul que la Production : date de souscription).
+    // Rétro mensuelle N et N-1 (même calcul que la Production : date de souscription),
+    // et contrat par contrat sur l'historique utile au modèle statistique (prevision.php).
+    $now = time(); $minuit = mktime(0, 0, 0, (int) date('n', $now), (int) date('j', $now), (int) date('Y', $now));
+    $debutDonnees = min(mktime(0, 0, 0, 1, 1, $anP), strtotime(activiteDebut($now)));
+    $parContrat = array(); // gid => array(timestamp, rétro)
     if ($ids) {
         $in = implode(',', array_fill(0, count($ids), '?'));
-        $st = $pdo->prepare("SELECT g.id_app, DATE(g.date_demande) AS d, g.prix_assitance, g.prix_pj, g.id_lb2,
+        $st = $pdo->prepare("SELECT g.id AS gid, g.id_app, g.date_demande AS dd, DATE(g.date_demande) AS d, g.prix_assitance, g.prix_pj, g.id_lb2,
                                     r.note3, r.pa, r.marge AS r_marge, r.honoraire AS r_hono, r.etat, v.categorie AS categorie
                              FROM jl_garantie g
                              JOIN jl_reglement r ON r.id_garantie = g.id
                              LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
                              WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND DATE(g.date_demande) BETWEEN ? AND ?");
-        $p = $ids; $p[] = $anP . '-01-01'; $p[] = date('Y-m-d');
+        $p = $ids; $p[] = date('Y-m-d', $debutDonnees); $p[] = date('Y-m-d');
         $st->execute($p);
         foreach ($st->fetchAll() as $r) {
             $mb = isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['mb'] : 0;
-            $cle = ((int) substr($r['d'], 0, 4) === $an) ? 'retroN' : 'retroP';
-            $pv[$cle][(int) substr($r['d'], 5, 2) - 1] += retroLigne($r, $mb);
+            $rl = retroLigne($r, $mb); $y = (int) substr($r['d'], 0, 4);
+            if ($y === $an || $y === $anP) { $pv[$y === $an ? 'retroN' : 'retroP'][(int) substr($r['d'], 5, 2) - 1] += $rl; }
+            $t = strtotime($r['dd']);
+            if ($t && $t <= $now) {
+                $g = (int) $r['gid'];
+                if (!isset($parContrat[$g])) { $parContrat[$g] = array($t, 0.0); }
+                $parContrat[$g][1] += $rl;
+            }
         }
+    }
+
+    // ── Modèle statistique : contrats à venir mois par mois × rétro par contrat ──
+    // (même moteur que l'onglet Activité ; saisonnalité : les iframeurs GP l'an dernier)
+    $minutes = array(); $avecHeure = false; $retroRecents = array();
+    foreach ($parContrat as $c) {
+        $mn = (int) date('G', $c[0]) * 60 + (int) date('i', $c[0]);
+        $minutes[date('Y-m-d', $c[0])][] = $mn; if ($mn > 0) { $avecHeure = true; }
+        if ($c[0] >= prevDecale($minuit, -PREV_FENETRE)) { $retroRecents[] = $c[1]; }
+    }
+    $comptes = array(); foreach ($minutes as $d => $l) { sort($l); $minutes[$d] = $l; $comptes[$d] = count($l); }
+    $st = $pdo->prepare("SELECT DATE(g.date_demande) AS d, COUNT(*) AS n FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
+                         WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ? GROUP BY DATE(g.date_demande)");
+    $st->execute(array(date('Y-m-d', $debutDonnees)));
+    $saisonGp = array(); foreach ($st->fetchAll() as $r) { $saisonGp[$r['d']] = (int) $r['n']; }
+    $mod = prevModele($comptes, $minuit, $debutDonnees, $saisonGp);
+    $pv['stat'] = array('ok' => false);
+    $nr = count($retroRecents);
+    if ($mod['ok'] && $nr >= 10) {
+        $cal = prevCalibration($comptes, $minuit, $debutDonnees, $saisonGp,
+                               dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/pv-' . date('Y-m-d', $now) . '.json');
+        $ec = prevJourEnCours($mod, $minutes, $minuit, (int) date('G', $now) * 60 + (int) date('i', $now), $avecHeure);
+        $mens = prevMensuel($mod, $ec, $minuit, $cal);
+        $rm = array_sum($retroRecents) / $nr; $sr2 = 0.0;
+        foreach ($retroRecents as $v) { $sr2 += ($v - $rm) * ($v - $rm); }
+        $pv['stat'] = array('ok' => true, 'nMoy' => array_map(function ($v) { return round($v, 4); }, $mens['moy']),
+            'nCov' => array_map(function ($l) { return array_map(function ($v) { return round($v, 4); }, $l); }, $mens['cov']),
+            'r' => round($rm, 4), 'sr' => round(sqrt($sr2 / max(1, $nr - 1)), 4), 'nr' => $nr, 'kappa' => round($mens['kappa'], 3), 'jours' => $mod['jours']);
     }
 
     // Dépenses et solde depuis Qonto (sinon : saisie d'une estimation mensuelle).
@@ -1349,6 +1499,10 @@ if ($vue === 'previsionnel') {
     .pv-hero-lib{font-size:14px;opacity:.85}
     .pv-hero-val{font-size:56px;font-weight:700;letter-spacing:-.03em;line-height:1.1;margin:6px 0 10px}
     .pv-hero .pv-evol{background:#fff;padding:5px 12px;border-radius:999px}
+    .pv-hero-plage{margin-top:14px;font-size:15px;opacity:.92} .pv-hero-proba{margin-top:4px;font-size:14px;font-weight:600}
+    .pv-hero-plage:empty,.pv-hero-proba:empty{display:none}
+    .pv-scen{text-align:right} .pv-scen-aide{margin:6px 4px 0;font-size:12px;color:var(--muet)}
+    @media (max-width:700px){.pv-scen{text-align:left}}
     .pv-evol{font-size:13px;font-weight:600} .pv-evol:empty{display:none} .pv-bon{color:#006300} .pv-mauvais{color:#d03b3b}
     .pv-chiffres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0}
     .pv-carte{background:#fff;border:1px solid var(--trait);border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 14px rgba(16,24,40,.04)}
@@ -1370,12 +1524,15 @@ if ($vue === 'previsionnel') {
         <div class="pv-tete">
             <div>
                 <h2>Prévisionnel <?php echo $an; ?></h2>
-                <p>Où finit l'année, au rythme actuel · données au <?php echo date('d/m/Y'); ?></p>
+                <p>Où finit l'année : prévision statistique avec ses probabilités · données au <?php echo date('d/m/Y'); ?></p>
             </div>
-            <div class="pv-seg" role="group" aria-label="Scénario">
-                <button type="button" data-scenario="prudent">Prudent</button>
-                <button type="button" data-scenario="realiste">Réaliste</button>
-                <button type="button" data-scenario="ambitieux">Ambitieux</button>
+            <div class="pv-scen">
+                <div class="pv-seg" role="group" aria-label="Scénario">
+                    <button type="button" data-scenario="prudent" title="10e centile : 9 chances sur 10 de faire mieux">Prudent</button>
+                    <button type="button" data-scenario="realiste" title="Médiane : 1 chance sur 2">Réaliste</button>
+                    <button type="button" data-scenario="ambitieux" title="90e centile : 1 chance sur 10 de faire mieux">Ambitieux</button>
+                </div>
+                <p class="pv-scen-aide" id="pvScenAide"></p>
             </div>
         </div>
         <?php if ($msgQonto !== ''): ?>
@@ -1387,6 +1544,8 @@ if ($vue === 'previsionnel') {
             <div class="pv-hero-lib">Résultat net estimé au 31 décembre <?php echo $an; ?></div>
             <div class="pv-hero-val" id="pvNet">—</div>
             <span class="pv-evol" id="pvNetEvol"></span>
+            <div class="pv-hero-plage" id="pvPlage"></div>
+            <div class="pv-hero-proba" id="pvProba"></div>
         </section>
 
         <div class="pv-chiffres">
