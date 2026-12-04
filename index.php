@@ -350,7 +350,7 @@ $labelPeriode = ($vue === 'renouvellements') ? 'Échéance entre' : 'Période';
         </select>
         <?php endif; ?>
     <?php endif; ?>
-    <?php if ($vue !== 'production' && $vue !== 'activite'): ?>
+    <?php if ($vue !== 'production'): ?>
         <?php echo $labelPeriode; ?> : <input type="date" name="date_deb" value="<?php echo h($date_deb); ?>">
         → <input type="date" name="date_fin" value="<?php echo h($date_fin); ?>">
         <?php
@@ -995,6 +995,46 @@ if ($vue === 'activite') {
     $gp = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
                         WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?", array($debut));
     $A = activiteCalcul($mcj, $now);
+
+    // ── Période choisie : iframeurs aux mêmes dates l'an dernier (détail par iframeur) et cette année ──
+    $debN1 = date('Y-m-d', actAnMoins1(strtotime($date_deb)));
+    $finN1 = date('Y-m-d', actAnMoins1(strtotime($date_fin)));
+    $st = $pdo->prepare("SELECT g.date_demande AS d, g.id_app, a.societe, a.nom, a.prenom FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
+                         WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND DATE(g.date_demande) BETWEEN ? AND ?");
+    $st->execute(array($debN1, $finN1));
+    $gpN1 = array(); $nomsGp = array();
+    foreach ($st->fetchAll() as $r) {
+        $t = strtotime($r['d']); if (!$t) { continue; }
+        $gpN1[] = array('t' => $t, 'app' => (int) $r['id_app']);
+        if (!isset($nomsGp[(int) $r['id_app']])) {
+            $nomsGp[(int) $r['id_app']] = ($r['societe'] !== '' && $r['societe'] !== null) ? $r['societe'] : trim($r['nom'] . ' ' . $r['prenom']);
+        }
+    }
+    $gpPer = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
+                           WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND DATE(g.date_demande) BETWEEN ? AND ?", array($date_deb, $date_fin));
+    $IF = activiteIframeurs($gpN1, $gpPer, $nomsGp, $date_deb, $date_fin, $now);
+
+    // Rétro MCJ sur la période (même calcul que la Production), contrats validés.
+    $retroPer = 0.0; $gidsPer = array();
+    if ($idsUsed) {
+        $in = implode(',', array_fill(0, count($idsUsed), '?'));
+        $st = $pdo->prepare("SELECT g.id AS gid, g.id_app, g.prix_assitance, g.prix_pj, g.id_lb2,
+                                    r.note3, r.pa, r.marge AS r_marge, r.honoraire AS r_hono, r.etat, v.categorie AS categorie
+                             FROM jl_garantie g
+                             JOIN jl_reglement r ON r.id_garantie = g.id
+                             LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
+                             WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND g.status = 'V' AND DATE(g.date_demande) BETWEEN ? AND ?");
+        $p = $idsUsed; $p[] = $date_deb; $p[] = $date_fin;
+        $st->execute($p);
+        foreach ($st->fetchAll() as $r) {
+            $mb = isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['mb'] : 0;
+            $retroPer += retroLigne($r, $mb);
+            $gidsPer[(int) $r['gid']] = 1;
+        }
+    }
+    $nbPer = count($gidsPer);
+    $joursEcoules = 0;
+    for ($x = strtotime($date_deb); $x <= strtotime(min($date_fin, date('Y-m-d', $now))); $x = actDecale($x, 1)) { $joursEcoules++; }
     $G = activiteCalcul($gp, $now);
     $P = $A['periodes']; $PG = $G['periodes'];
     $mcjN1 = $P['annee']['n1Total'] > 0; // MCJ a-t-il un historique l'an dernier ?
@@ -1050,6 +1090,16 @@ if ($vue === 'activite') {
     .ac-graphes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
     .ac-graph{position:relative;height:280px;margin-top:12px}
     .ac-pied{margin-top:14px;font-size:12px;color:#898781}
+    .ac-n1bloc,.ac-retro{margin-bottom:16px}
+    .ac-resume{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0 4px}
+    .ac-resume b{display:block;font-size:24px;font-weight:700;letter-spacing:-.02em;color:#0b0b0b}
+    .ac-resume span{font-size:12px;color:#52514e}
+    .ac-n1grille{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr);gap:18px;align-items:start}
+    .ac-top ol{margin:10px 0 0;padding:0;list-style:none;counter-reset:rang}
+    .ac-top li{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid #eef0f4;counter-increment:rang}
+    .ac-top li span:before{content:counter(rang) ". ";color:#898781}
+    .ac-top li b{font-variant-numeric:tabular-nums}
+    @media (max-width:900px){.ac-resume{grid-template-columns:repeat(2,minmax(0,1fr))}.ac-n1grille{grid-template-columns:minmax(0,1fr)}}
     @media (max-width:1100px){.ac-cartes{grid-template-columns:repeat(2,minmax(0,1fr))}.ac-graphes{grid-template-columns:minmax(0,1fr)}}
     @media (max-width:600px){.ac-cartes{grid-template-columns:minmax(0,1fr)}}
     </style>
@@ -1060,6 +1110,42 @@ if ($vue === 'activite') {
             <p>MCJ COURTAGE comparé à l'ensemble des courtiers iframeurs (groupe GP) · contrats validés (statut V), à la date de souscription ·
                mis à jour à <?php echo $heure; ?>, actualisation automatique toutes les 5 minutes</p>
         </div>
+
+        <section class="ac-carte ac-n1bloc">
+            <h3>Les iframeurs l'an dernier, du <?php echo dateFr($debN1); ?> au <?php echo dateFr($finN1); ?></h3>
+            <p class="ac-sous">Mêmes dates qu'en <?php echo $an; ?>, jour par jour · survole un jour pour voir le détail par iframeur</p>
+            <div class="ac-resume">
+                <div><b><?php echo $nbTxt($IF['totN1']); ?></b><span>contrats l'an dernier sur la période</span></div>
+                <div><b><?php echo $IF['jours'] ? number_format($IF['totN1'] / $IF['jours'], 1, ',', ' ') : '0'; ?></b><span>par jour en moyenne</span></div>
+                <div><b><?php echo $IF['actifs']; ?></b><span>iframeurs actifs</span></div>
+                <div><b><?php echo $nbTxt($IF['totN']); ?></b><span>cette année sur les jours déjà passés
+                    (<?php echo $nbTxt($IF['totN1ADate']); ?> l'an dernier aux mêmes dates)</span>
+                    <?php echo $evol($IF['totN'], $IF['totN1ADate'], 'vs ' . $an1); ?></div>
+            </div>
+            <div class="ac-n1grille">
+                <div class="ac-graph"><canvas id="acN1Jours" role="img" aria-label="Contrats des iframeurs par jour sur la période, l'an dernier et cette année"></canvas></div>
+                <div class="ac-top">
+                    <div class="ac-lib">Iframeurs les plus actifs</div>
+                    <div class="ac-date">l'an dernier sur la période</div>
+                    <ol>
+                    <?php foreach ($IF['top'] as $tp): ?>
+                        <li><span><?php echo h($tp[0]); ?></span><b><?php echo $nbTxt($tp[1]); ?></b></li>
+                    <?php endforeach; ?>
+                    <?php if (!$IF['top']): ?><li class="ac-date">Aucun contrat l'an dernier sur ces dates.</li><?php endif; ?>
+                    </ol>
+                </div>
+            </div>
+        </section>
+
+        <section class="ac-carte ac-retro">
+            <h3>Rétro MCJ du <?php echo dateFr($date_deb); ?> au <?php echo dateFr($date_fin); ?></h3>
+            <div class="ac-resume">
+                <div><b><?php echo $nbPer ? euros($retroPer / $nbPer) : '—'; ?></b><span>rétro moyenne par contrat</span></div>
+                <div><b><?php echo euros($retroPer); ?></b><span>rétro totale</span></div>
+                <div><b><?php echo $nbTxt($nbPer); ?></b><span>contrat<?php echo $s($nbPer); ?> validé<?php echo $s($nbPer); ?></span></div>
+                <div><b><?php echo $joursEcoules ? euros($retroPer / $joursEcoules) : '—'; ?></b><span>rétro moyenne par jour (<?php echo $joursEcoules; ?> j écoulé<?php echo $s($joursEcoules); ?>)</span></div>
+            </div>
+        </section>
 
         <div class="ac-cartes">
         <?php foreach ($cles as $i => $k): $v = $P[$k]; $g = $PG[$k]; $t = $titres[$k]; $annee = $k === 'annee'; ?>
@@ -1168,6 +1254,26 @@ if ($vue === 'activite') {
         oP.scales.y = Object.assign({}, axeY, { ticks: { callback: function (v) { return v.toLocaleString('fr-FR') + ' %'; } } });
         new Chart(document.getElementById('acPart'), { type: 'bar', data: { labels: <?php echo json_encode($partLbl); ?>, datasets: [{ label: 'Part de MCJ', data: parts,
             backgroundColor: parts.map(function (v, i) { return i === parts.length - 1 ? BLEU + '66' : BLEU; }), borderRadius: 4, borderSkipped: 'start', maxBarThickness: 24 }] }, options: oP });
+
+        var IF = <?php echo json_encode($IF); ?>;
+        new Chart(document.getElementById('acN1Jours'), {
+            type: 'bar',
+            data: { labels: IF.labels, datasets: [
+                { type: 'bar', label: <?php echo json_encode('L\'an dernier (' . $an1 . ')'); ?>, data: IF.n1, backgroundColor: ORANGE, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 22, order: 2 },
+                { type: 'line', label: <?php echo json_encode('Cette année (' . $an . ')'); ?>, data: IF.n, borderColor: BLEU, backgroundColor: BLEU, borderWidth: 2.5,
+                  pointRadius: 2, pointHoverRadius: 5, tension: 0.2, spanGaps: false, order: 1 } ] },
+            options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 14 } },
+                    tooltip: Object.assign({}, tip, { callbacks: {
+                        title: function (it) { var i = it[0].dataIndex; return IF.titresN1[i] + '  ↔  ' + IF.titresN[i]; },
+                        label: function (c) { return ' ' + c.dataset.label + ' : ' + Math.round(c.parsed.y).toLocaleString('fr-FR') + ' contrats'; },
+                        afterBody: function (it) {
+                            var d = IF.detail[it[0].dataIndex];
+                            if (!d.length) { return ['', 'Aucun contrat iframeur ce jour-là l\'an dernier']; }
+                            return ['', 'Détail l\'an dernier :'].concat(d.map(function (x) { return '  ' + x[0] + ' : ' + x[1]; }));
+                        } } }) },
+                scales: { x: axeX, y: axeY } }
+        });
 
         // Actualisation automatique toutes les 5 minutes, seulement si l'onglet est visible.
         setInterval(function () { if (!document.hidden) { location.reload(); } }, 300000);
