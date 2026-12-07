@@ -2,12 +2,14 @@
 /**
  * Vérification de l'onglet Activité sur les vraies données — à lancer en ligne de commande sur le serveur :
  *     php diag_prevision.php
- * Recalcule les chiffres de la page (mêmes fonctions qu'index.php) et les recoupe avec des requêtes SQL
- * indépendantes, puis affiche le modèle de prévision et sa précision mesurée. Lecture seule, aucun secret affiché.
+ * Recalcule les chiffres des onglets Activité et Prévisionnel (mêmes fonctions qu'index.php), les recoupe avec des
+ * requêtes SQL indépendantes, puis affiche les modèles de prévision et leur précision mesurée. Lecture seule, aucun secret affiché.
  */
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 date_default_timezone_set('Europe/Paris');
 error_reporting(E_ALL); ini_set('display_errors', '1');
+require dirname(__FILE__) . '/calculs.php';
+require dirname(__FILE__) . '/qonto.php';
 require dirname(__FILE__) . '/activite.php';
 
 $t0 = microtime(true);
@@ -26,10 +28,14 @@ $verif = function ($lib, $page, $sql) use (&$ok, &$ko, $f) {
 };
 
 // Apporteurs MCJ (même recherche qu'index.php)
-$st = $pdo->prepare("SELECT id, societe, nom, prenom FROM jl_app WHERE (nom LIKE :q OR prenom LIKE :q OR societe LIKE :q) AND status <> 'B'");
+$st = $pdo->prepare("SELECT id, societe, nom, prenom, commentaire FROM jl_app WHERE (nom LIKE :q OR prenom LIKE :q OR societe LIKE :q) AND status <> 'B'");
 $st->execute(array(':q' => '%REYNARD%'));
-$ids = array(); $socs = array();
-foreach ($st->fetchAll() as $a) { $ids[] = (int) $a['id']; $socs[] = $a['societe'] !== '' ? $a['societe'] : trim($a['nom'] . ' ' . $a['prenom']); }
+$ids = array(); $socs = array(); $apMap = array();
+foreach ($st->fetchAll() as $a) {
+    $ids[] = (int) $a['id']; $socs[] = $a['societe'] !== '' ? $a['societe'] : trim($a['nom'] . ' ' . $a['prenom']);
+    $com = explode('|', (string) $a['commentaire']);
+    $apMap[(int) $a['id']] = array('mb' => (isset($com[2]) && $com[2] == '1') ? 1 : 0);
+}
 $now = time();
 echo "Vérification Activité — " . date('d/m/Y H:i', $now) . "\n";
 echo "Apporteurs MCJ : " . count($ids) . " (" . implode(', ', array_unique($socs)) . ")\n\n";
@@ -125,6 +131,111 @@ echo "4. Bloc « iframeurs l'an dernier » (" . date('d/m', strtotime($deb)) . "
 $verif('l\'an dernier sur la période', $IF['totN1'], $cGp($debN1 . ' 00:00:00', $finN1 . ' 23:59:59'));
 $verif('cette année jusqu\'à maintenant', $IF['totN'], $cGp($deb . ' 00:00:00', $maint));
 $verif('l\'an dernier, mêmes dates et même heure', $IF['totN1ADate'], $cGp($debN1 . ' 00:00:00', date('Y-m-d', actAnMoins1($now)) . date(' H:i:59', $now)));
+
+
+// ── 5. Prévisionnel ──
+$an = (int) date('Y', $now); $mc = (int) date('n', $now); $jc = (int) date('j', $now); $jm = (int) date('t', $now);
+$minuit = mktime(0, 0, 0, $mc, $jc, $an);
+$debutPv = min(mktime(0, 0, 0, 1, 1, $an - 1), prevDecale($minuit, -(PREV_HISTORIQUE + 190)));
+$ct = pvContrats($pdo, $ids, $apMap, $debutPv, $now, $an);
+echo "\n5. Prévisionnel\n  Rétro réalisée par mois : règle du bordereau (PHP) contre la même règle réécrite en SQL\n";
+$n = function ($c) { return "CAST(REPLACE(REPLACE(COALESCE($c, ''), ' ', ''), ',', '.') AS DECIMAL(14,4))"; };
+$mbSql = "((LENGTH(a.commentaire) - LENGTH(REPLACE(a.commentaire, '|', ''))) >= 2 AND TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(a.commentaire, '|', 3), '|', -1)) = '1')";
+$sqlRetro = "SELECT MONTH(g.date_demande) AS m, COUNT(DISTINCT g.id) AS nb, SUM(CASE WHEN $mbSql
+        THEN GREATEST(0, ROUND((" . $n('r.marge') . " + " . $n('r.honoraire') . " - (CASE WHEN v.categorie IN ('TCP','CAM3','CAM4','REM2','REM3','TRA') THEN 1 ELSE 0 END)) * 0.4764, 2))
+             + GREATEST(0, ROUND(" . $n('g.id_lb2') . ", 2))
+        ELSE GREATEST(0, ROUND((CASE WHEN r.etat IN ('A', 'R') THEN 0 ELSE " . $n('r.note3') . " END) - (" . $n('r.pa') . " + " . $n('r.marge') . " + " . $n('r.honoraire') . ")
+             - " . $n('g.prix_assitance') . " - " . $n('g.prix_pj') . ", 2)) END) AS retro
+    FROM jl_garantie g JOIN jl_app a ON a.id = g.id_app JOIN jl_reglement r ON r.id_garantie = g.id LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
+    WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND YEAR(g.date_demande) = ? AND DATE(g.date_demande) <= ? GROUP BY MONTH(g.date_demande)";
+$st = $pdo->prepare($sqlRetro); $p = $ids; $p[] = $an; $p[] = date('Y-m-d', $now); $st->execute($p);
+$parMoisSql = array(); foreach ($st->fetchAll() as $r) { $parMoisSql[(int) $r['m']] = (float) $r['retro']; }
+$moisNom = array(1 => 'janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre');
+for ($m = 1; $m <= $mc; $m++) {
+    $a = $ct['retroN'][$m - 1]; $b = isset($parMoisSql[$m]) ? $parMoisSql[$m] : 0.0; $bon = abs($a - $b) <= 0.02 + 0.0005 * $a; $bon ? $ok++ : $ko++;
+    $lib = '  rétro ' . $moisNom[$m] . ' ' . $an; printf("%s%s PHP %12s €   SQL %12s €   %s\n", $lib, str_repeat(' ', max(1, 30 - preg_match_all('/./u', $lib))), $f($a, 2), $f($b, 2), $bon ? 'OK' : '<<< ÉCART');
+}
+printf("  total %d : %s € (l'an dernier : %s €)\n", $an, $f(array_sum($ct['retroN']), 2), $f(array_sum($ct['retroP']), 2));
+
+$st = $pdo->prepare("SELECT DATE(g.date_demande) AS d, COUNT(*) AS n FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
+                     WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ? GROUP BY DATE(g.date_demande)");
+$st->execute(array(date('Y-m-d', $debutPv)));
+$saisonGp = array(); foreach ($st->fetchAll() as $r) { $saisonGp[$r['d']] = (int) $r['n']; }
+$S = pvStatistiques($ct['parContrat'], $saisonGp, $debutPv, $now, null);
+if (!$S['ok']) { echo "  modèle : historique insuffisant\n"; }
+else {
+    // Stabilité de la rétro par contrat : les contrats très récents peuvent encore être annulés.
+    $jeunes = array(); $vieux = array();
+    foreach ($ct['parContrat'] as $c) { $age = ($now - $c[0]) / 86400; if ($age <= 84) { if ($age <= 14) { $jeunes[] = $c[1]; } else { $vieux[] = $c[1]; } } }
+    printf("  rétro par contrat (12 semaines) : moyenne %s €, écart-type %s €, %d contrats · moins de 15 jours %s €, 15 jours à 12 semaines %s €\n",
+        $f($S['r'], 2), $f($S['sr'], 2), $S['nr'], $jeunes ? $f(array_sum($jeunes) / count($jeunes), 2) : '—', $vieux ? $f(array_sum($vieux) / count($vieux), 2) : '—');
+    $nTot = array_sum($S['nMoy']); $vTot = 0.0; foreach ($S['nCov'] as $l) { $vTot += array_sum($l); }
+    printf("  contrats à venir d'ici le 31/12 : %s (80 %% : %s à %s) · par mois : ", $f($nTot, 1), $f(max(0, $nTot - PREV_Z80 * sqrt($vTot))), $f($nTot + PREV_Z80 * sqrt($vTot)));
+    $parts = array(); for ($m = $mc; $m <= 12; $m++) { $parts[] = $moisNom[$m] . ' ' . $f($S['nMoy'][$m - 1], 1); } echo implode(', ', $parts) . "\n";
+
+    // Rétro et dépenses à venir, résultat : mêmes formules que previsionnel.js, réécrites ici (double implémentation).
+    $i0 = $mc - 1; $muR = array(); $CR = array_fill(0, 12, array_fill(0, 12, 0.0));
+    for ($m = 0; $m < 12; $m++) { $muR[$m] = $m < $i0 ? $ct['retroN'][$m] : ($m === $i0 ? $ct['retroN'][$i0] : 0.0) + $S['nMoy'][$m] * $S['r']; }
+    for ($a = $i0; $a < 12; $a++) { for ($b = $i0; $b < 12; $b++) {
+        $CR[$a][$b] = $S['r'] * $S['r'] * $S['nCov'][$a][$b] + ($a === $b ? $S['nMoy'][$a] * $S['sr'] * $S['sr'] : 0) + $S['nMoy'][$a] * $S['nMoy'][$b] * $S['sr'] * $S['sr'] / $S['nr']; } }
+    $muD = array_fill(0, 12, 0.0); $CD = array_fill(0, 12, array_fill(0, 12, 0.0)); $tresor = null; $solde = null; $encMc = 0.0; $depMc = 0.0; $resP = null;
+    $cfgQ = qontoConfig();
+    if ($cfgQ === null) { echo "  Qonto : non configuré (" . qontoProbleme() . ") — dépenses non vérifiées\n"; }
+    else {
+        $org = qontoOrganisation($cfgQ, false); $solde = 0.0; foreach ($org['comptes'] as $c) { $solde += $c['solde']; }
+        $txN = qontoTransactions($cfgQ, $org, $an . '-01-01', date('Y-m-d', $now), false); $txP = qontoTransactions($cfgQ, $org, ($an - 1) . '-01-01', ($an - 1) . '-12-31', false);
+        $agN = qontoAgreger($txN, array(), $an, '0', '0'); $agP = qontoAgreger($txP, array(), $an - 1, '0', '0');
+        $depN = array(); $depP = array(); $encN = array(); $encP = array();
+        for ($m = 1; $m <= 12; $m++) { $depN[] = $agN['mois'][$m]['dep']; $depP[] = $agP['mois'][$m]['dep']; $encN[] = $agN['mois'][$m]['enc']; $encP[] = $agP['mois'][$m]['enc']; }
+        $ref = pvMoisDepenses($depP, $depN, $an, $mc); $vals = array(); foreach ($ref as $x) { $vals[] = $x[2]; }
+        $nD = count($vals); $mD = $nD ? array_sum($vals) / $nD : 0.0; $sD = 0.0; foreach ($vals as $v) { $sD += ($v - $mD) * ($v - $mD); } $sD = $nD > 1 ? sqrt($sD / ($nD - 1)) : 0.0;
+        $fD = pvPartDepensesApres(array_merge($txN, $txP), $ref, $jc); if ($fD === null) { $fD = ($jm - $jc) / $jm; }
+        $depMc = $depN[$i0]; $encMc = $encN[$i0];
+        for ($m = 0; $m < 12; $m++) { $muD[$m] = $m < $i0 ? $depN[$m] : ($m === $i0 ? $depN[$i0] + $fD * $mD : $mD); }
+        $w = function ($i) use ($i0, $fD) { return $i === $i0 ? $fD : 1.0; };
+        if ($nD) { for ($a = $i0; $a < 12; $a++) { for ($b = $i0; $b < 12; $b++) { $CD[$a][$b] = ($a === $b ? $w($a) * $sD * $sD : 0) + $w($a) * $w($b) * $sD * $sD / $nD; } } }
+        $dec = pvDecalageEncaissement(array_merge($ct['retroP'], $ct['retroN']), array_merge($encP, $encN), array_merge($depP, $depN), $mc);
+        $tresor = ($dec && $dec['fiable']) ? $dec : array('L' => 1, 'k' => 1.0, 'fiable' => false);
+        printf("  Qonto : solde %s € · dépenses : %d mois de référence, moyenne %s €, écart-type %s €, %s %% après le %d du mois\n", $f($solde, 2), $nD, $f($mD, 2), $f($sD, 2), $f($fD * 100), $jc);
+        echo "  encaissements ≈ k × rétro décalée : " . ($dec ? 'L = ' . $dec['L'] . ' mois, k = ' . $f($dec['k'], 3) . ', R² = ' . ($dec['r2'] === null ? '—' : $f($dec['r2'], 2)) . ' sur ' . $dec['n'] . ' mois'
+             . ($dec['fiable'] ? ' (retenu)' : ' (pas assez net : décalage d\'un mois supposé)') : 'pas assez d\'historique (décalage d\'un mois supposé)') . "\n";
+        if (count(array_filter($depP, function ($v) { return $v > 0; })) === 12) { $resP = array_sum($ct['retroP']) - array_sum($depP); }
+    }
+    $lR = array_map('array_sum', $CR); $lD = array_map('array_sum', $CD);
+    $mu = array_sum($muR) - array_sum($muD); $sig = sqrt(array_sum($lR) + array_sum($lD));
+    $is = function ($r) { return $r <= 0 ? 0 : 0.15 * min($r, 42500) + 0.25 * max(0, $r - 42500); };
+    printf("  résultat avant impôt : moyenne μ = %s €, écart-type σ = %s €\n", $f($mu, 2), $f($sig, 2));
+    foreach (array('Prudent (10e centile)' => -PREV_Z80, 'Réaliste (médiane)' => 0.0, 'Ambitieux (90e centile)' => PREV_Z80) as $lib => $z) {
+        $rs = array(); $ds = array();
+        for ($m = 0; $m < 12; $m++) { $rs[$m] = max(0, $muR[$m] + ($sig > 0 ? $z * $lR[$m] / $sig : 0)); $ds[$m] = max(0, $muD[$m] - ($sig > 0 ? $z * $lD[$m] / $sig : 0)); }
+        $res = array_sum($rs) - array_sum($ds);
+        $tres = '—';
+        if ($solde !== null) {
+            $enc = 0.0;
+            for ($m = $i0; $m < 12; $m++) { $j = $m - $tresor['L']; $att = $tresor['k'] * ($j >= 0 ? $rs[$j] : $ct['retroP'][12 + $j]); $enc += $m === $i0 ? max(0, $att - $encMc) : $att; }
+            $tres = $f($solde + $enc - (($ds[$i0] - $depMc) + array_sum(array_slice($ds, $i0 + 1))), 0) . ' €';
+        }
+        $lib = '  ' . $lib; printf("%s%s CA %s € · dépenses %s € · résultat %s € · net %s € · trésorerie %s\n", $lib, str_repeat(' ', max(1, 26 - preg_match_all('/./u', $lib))),
+            $f(array_sum($rs)), $f(array_sum($ds)), $f($res), $f($res - $is($res)), $tres);
+    }
+    if ($resP !== null && $sig > 0) {
+        $zz = ($resP - $mu) / $sig; $t = 1 / (1 + 0.3275911 * abs($zz) / M_SQRT2);
+        $e = 1 - (((((1.061405429 * $t - 1.453152027) * $t) + 1.421413741) * $t - 0.284496736) * $t + 0.254829592) * $t * exp(-$zz * $zz / 2);
+        $phi = $zz >= 0 ? (1 + $e) / 2 : (1 - $e) / 2;
+        printf("  probabilité de faire mieux qu'en %d (résultat %s €) : %s %%\n", $an - 1, $f($resP), $f((1 - $phi) * 100, 1));
+    }
+
+    // Précision mesurée : chaque mois prévu le 1er avec les seules données d'avant, fourchettes calibrées à chaque origine.
+    echo "  Le modèle face à la réalité (rétro du mois prévue le 1er du mois) :\n";
+    $bt = prevBacktestMensuel(array_values($ct['parContrat']), $saisonGp, $debutPv, $now, 6, true);
+    $ea = 0.0; $dans = 0;
+    foreach ($bt as $b) {
+        $e = $b['reel'] > 0 ? ($b['prevu'] - $b['reel']) / $b['reel'] : 0; $ea += abs($e); $in80 = $b['reel'] >= $b['bas'] && $b['reel'] <= $b['haut']; $dans += $in80 ? 1 : 0;
+        printf("    %s : prévu %8s € (80 %% : %s à %s) · réel %8s € · écart %s%s %% · contrats prévus %s, réels %d %s\n", $b['mois'], $f($b['prevu']), $f($b['bas']), $f($b['haut']),
+            $f($b['reel']), $e >= 0 ? '+' : '−', $f(abs($e) * 100, 1), $f($b['nPrevu'], 1), $b['nReel'], $in80 ? '' : '← hors fourchette');
+    }
+    if ($bt) { printf("    écart moyen %s %% · %d mois sur %d dans la fourchette à 80 %%\n", $f($ea / count($bt) * 100, 1), $dans, count($bt)); }
+}
 
 printf("\n%d recoupements OK, %d écart(s) · calcul en %s s\n", $ok, $ko, $f(microtime(true) - $t0, 1));
 exit($ko ? 2 : 0);

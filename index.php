@@ -20,17 +20,7 @@ $dbFile    = $DIR . '/db.ini';
 $authFile  = $DIR . '/auth.ini';
 
 function h($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
-function num($v) { return (float) str_replace(array(' ', ','), array('', '.'), (string) $v); }
-/** Catégories véhicule soumises à la règle "1 € camion" en marque blanche. */
-function catCam($c) { return in_array((string) $c, array('TCP', 'CAM3', 'CAM4', 'REM2', 'REM3', 'TRA'), true); }
-/** Rétro d'une ligne garantie + règlement (même calcul que le bordereau et la production). */
-function retroLigne($r, $mb) {
-    $montant = num($r['note3']); if ($r['etat'] === 'A' || $r['etat'] === 'R') { $montant = 0; }
-    $prime_esc = num($r['pa']); $pv = $prime_esc + num($r['r_marge']) + num($r['r_hono']);
-    if ($mb == 1) { $base = catCam($r['categorie']) ? ($pv - 1) : $pv; $rcdr = round(($base - $prime_esc) * 0.4764, 2); $hono = round(num($r['id_lb2']), 2); }
-    else          { $rcdr = round($montant - $pv - num($r['prix_assitance']) - num($r['prix_pj']), 2); $hono = 0; }
-    return max(0, $rcdr) + max(0, $hono);
-}
+require dirname(__FILE__) . '/calculs.php'; // num(), catCam(), retroLigne()
 require dirname(__FILE__) . '/qonto.php';
 require dirname(__FILE__) . '/activite.php';
 /** Tri concurrence (période) : nb de contrats desc puis CA desc. */
@@ -1577,57 +1567,33 @@ if ($vue === 'previsionnel') {
     // Rétro mensuelle N et N-1 (même calcul que la Production : date de souscription),
     // et contrat par contrat sur l'historique utile au modèle statistique (prevision.php).
     $now = time(); $minuit = mktime(0, 0, 0, (int) date('n', $now), (int) date('j', $now), (int) date('Y', $now));
-    $debutDonnees = min(mktime(0, 0, 0, 1, 1, $anP), strtotime(activiteDebut($now)));
-    $parContrat = array(); // gid => array(timestamp, rétro)
-    if ($ids) {
-        $in = implode(',', array_fill(0, count($ids), '?'));
-        $st = $pdo->prepare("SELECT g.id AS gid, g.id_app, g.date_demande AS dd, DATE(g.date_demande) AS d, g.prix_assitance, g.prix_pj, g.id_lb2,
-                                    r.note3, r.pa, r.marge AS r_marge, r.honoraire AS r_hono, r.etat, v.categorie AS categorie
-                             FROM jl_garantie g
-                             JOIN jl_reglement r ON r.id_garantie = g.id
-                             LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
-                             WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND DATE(g.date_demande) BETWEEN ? AND ?");
-        $p = $ids; $p[] = date('Y-m-d', $debutDonnees); $p[] = date('Y-m-d');
-        $st->execute($p);
-        foreach ($st->fetchAll() as $r) {
-            $mb = isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['mb'] : 0;
-            $rl = retroLigne($r, $mb); $y = (int) substr($r['d'], 0, 4);
-            if ($y === $an || $y === $anP) { $pv[$y === $an ? 'retroN' : 'retroP'][(int) substr($r['d'], 5, 2) - 1] += $rl; }
-            $t = strtotime($r['dd']);
-            if ($t && $t <= $now) {
-                $g = (int) $r['gid'];
-                if (!isset($parContrat[$g])) { $parContrat[$g] = array($t, 0.0); }
-                $parContrat[$g][1] += $rl;
-            }
-        }
-    }
+    // Historique : N-1 entier + ce qu'il faut au modèle, y compris pour la précision mesurée sur 6 mois.
+    $debutDonnees = min(mktime(0, 0, 0, 1, 1, $anP), prevDecale($minuit, -(PREV_HISTORIQUE + 190)));
+    $ct = pvContrats($pdo, $ids, $apMap, $debutDonnees, $now, $an);
+    $pv['retroN'] = $ct['retroN']; $pv['retroP'] = $ct['retroP']; $parContrat = $ct['parContrat'];
 
-    // ── Modèle statistique : contrats à venir mois par mois × rétro par contrat ──
+    // ── Modèle statistique : contrats à venir mois par mois × rétro par contrat (calculs.php, prevision.php) ──
     // (même moteur que l'onglet Activité ; saisonnalité : les iframeurs GP l'an dernier)
-    $minutes = array(); $avecHeure = false; $retroRecents = array();
-    foreach ($parContrat as $c) {
-        $mn = (int) date('G', $c[0]) * 60 + (int) date('i', $c[0]);
-        $minutes[date('Y-m-d', $c[0])][] = $mn; if ($mn > 0) { $avecHeure = true; }
-        if ($c[0] >= prevDecale($minuit, -PREV_FENETRE)) { $retroRecents[] = $c[1]; }
-    }
-    $comptes = array(); foreach ($minutes as $d => $l) { sort($l); $minutes[$d] = $l; $comptes[$d] = count($l); }
     $st = $pdo->prepare("SELECT DATE(g.date_demande) AS d, COUNT(*) AS n FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
                          WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ? GROUP BY DATE(g.date_demande)");
     $st->execute(array(date('Y-m-d', $debutDonnees)));
     $saisonGp = array(); foreach ($st->fetchAll() as $r) { $saisonGp[$r['d']] = (int) $r['n']; }
-    $mod = prevModele($comptes, $minuit, $debutDonnees, $saisonGp);
+    $sta = pvStatistiques($parContrat, $saisonGp, $debutDonnees, $now, dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/pv-' . date('Y-m-d', $now) . '.json');
     $pv['stat'] = array('ok' => false);
-    $nr = count($retroRecents);
-    if ($mod['ok'] && $nr >= 10) {
-        $cal = prevCalibration($comptes, $minuit, $debutDonnees, $saisonGp,
-                               dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/pv-' . date('Y-m-d', $now) . '.json');
-        $ec = prevJourEnCours($mod, $minutes, $minuit, (int) date('G', $now) * 60 + (int) date('i', $now), $avecHeure);
-        $mens = prevMensuel($mod, $ec, $minuit, $cal);
-        $rm = array_sum($retroRecents) / $nr; $sr2 = 0.0;
-        foreach ($retroRecents as $v) { $sr2 += ($v - $rm) * ($v - $rm); }
-        $pv['stat'] = array('ok' => true, 'nMoy' => array_map(function ($v) { return round($v, 4); }, $mens['moy']),
-            'nCov' => array_map(function ($l) { return array_map(function ($v) { return round($v, 4); }, $l); }, $mens['cov']),
-            'r' => round($rm, 4), 'sr' => round(sqrt($sr2 / max(1, $nr - 1)), 4), 'nr' => $nr, 'kappa' => round($mens['kappa'], 3), 'jours' => $mod['jours']);
+    if ($sta['ok']) {
+        $arr = function ($v) { return round($v, 4); };
+        $pv['stat'] = array('ok' => true, 'nMoy' => array_map($arr, $sta['nMoy']),
+            'nCov' => array_map(function ($l) use ($arr) { return array_map($arr, $l); }, $sta['nCov']),
+            'r' => round($sta['r'], 4), 'sr' => round($sta['sr'], 4), 'nr' => $sta['nr'], 'kappa' => round($sta['kappa'], 3), 'jours' => $sta['jours']);
+        // Précision mesurée : la rétro de chacun des 6 derniers mois, prévue le 1er du mois (mis en cache pour la journée).
+        $fBt = dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/pv-bt-' . date('Y-m-d', $now) . '.json';
+        $bt = (is_file($fBt) && filemtime($fBt) > $now - 86400) ? json_decode((string) file_get_contents($fBt), true) : null;
+        if (!is_array($bt)) {
+            $bt = prevBacktestMensuel(array_values($parContrat), $saisonGp, $debutDonnees, $now, 6, false);
+            if ((is_dir(dirname($fBt)) || @mkdir(dirname($fBt), 0700, true)) && is_writable(dirname($fBt))) { @file_put_contents($fBt, json_encode($bt), LOCK_EX); @chmod($fBt, 0600); }
+        }
+        $pv['backtest'] = array_map(function ($b) { return array('mois' => $b['mois'], 'prevu' => round($b['prevu'], 2), 'reel' => round($b['reel'], 2),
+                                                                  'nPrevu' => round($b['nPrevu'], 1), 'nReel' => $b['nReel']); }, $bt);
     }
 
     // Dépenses et solde depuis Qonto (sinon : saisie d'une estimation mensuelle).
@@ -1640,16 +1606,33 @@ if ($vue === 'previsionnel') {
             $org = qontoOrganisation($cfgQ, false);
             $solde = 0.0;
             foreach ($org['comptes'] as $c) { $solde += $c['solde']; }
-            $agN = qontoAgreger(qontoTransactions($cfgQ, $org, $an . '-01-01', date('Y-m-d'), false), array(), $an, '0', '0');
-            $agP = qontoAgreger(qontoTransactions($cfgQ, $org, $anP . '-01-01', $anP . '-12-31', false), array(), $anP, '0', '0');
-            for ($m = 1; $m <= 12; $m++) { $pv['depN'][$m - 1] = $agN['mois'][$m]['dep']; $pv['depP'][$m - 1] = $agP['mois'][$m]['dep']; }
+            $txN = qontoTransactions($cfgQ, $org, $an . '-01-01', date('Y-m-d'), false);
+            $txP = qontoTransactions($cfgQ, $org, $anP . '-01-01', $anP . '-12-31', false);
+            $agN = qontoAgreger($txN, array(), $an, '0', '0');
+            $agP = qontoAgreger($txP, array(), $anP, '0', '0');
+            $pv['encN'] = $zeros; $pv['encP'] = $zeros;
+            for ($m = 1; $m <= 12; $m++) {
+                $pv['depN'][$m - 1] = $agN['mois'][$m]['dep']; $pv['depP'][$m - 1] = $agP['mois'][$m]['dep'];
+                $pv['encN'][$m - 1] = $agN['mois'][$m]['enc']; $pv['encP'][$m - 1] = $agP['mois'][$m]['enc'];
+            }
             $pv['solde'] = round($solde, 2);
             $pv['qonto'] = true;
+            $pv['depPComplet'] = count(array_filter($pv['depP'], function ($v) { return $v > 0; })) === 12;
+
+            // Dépenses du mois en cours : part qui tombe d'habitude après aujourd'hui (mêmes mois de référence que previsionnel.js).
+            $pa = pvPartDepensesApres(array_merge($txN, $txP), pvMoisDepenses($pv['depP'], $pv['depN'], $an, $pv['mc']), $pv['jc']);
+            $pv['depReste'] = $pa === null ? null : round($pa, 4);
+            // Décalage d'encaissement de la rétro (trésorerie au 31/12).
+            $meilleur = pvDecalageEncaissement(array_merge($pv['retroP'], $pv['retroN']), array_merge($pv['encP'], $pv['encN']),
+                                               array_merge($pv['depP'], $pv['depN']), $pv['mc']);
+            $pv['tresor'] = ($meilleur !== null && $meilleur['fiable']) ? array('L' => $meilleur['L'], 'k' => round($meilleur['k'], 4), 'n' => $meilleur['n'],
+                                                       'r2' => round($meilleur['r2'], 3), 'estime' => true)
+                                               : array('L' => 1, 'k' => 1, 'n' => 0, 'r2' => null, 'estime' => false);
         } catch (Exception $e) {
             $msgQonto = 'Lecture Qonto impossible : ' . $e->getMessage();
         }
     }
-    foreach (array('retroN', 'retroP', 'depN', 'depP') as $k) { $pv[$k] = array_map(function ($v) { return round($v, 2); }, $pv[$k]); }
+    foreach (array('retroN', 'retroP', 'depN', 'depP', 'encN', 'encP') as $k) { if (isset($pv[$k])) { $pv[$k] = array_map(function ($v) { return round($v, 2); }, $pv[$k]); } }
     $jsV = @filemtime(dirname(__FILE__) . '/previsionnel.js');
     ?>
     <style>
@@ -1688,6 +1671,8 @@ if ($vue === 'previsionnel') {
     .pv-bilan tr.pv-total td{font-weight:650;border-bottom:2px solid #e1e0d9}
     .pv-bilan tr.pv-total:last-child td{font-size:17px;border-bottom:0;padding-top:12px}
     .pv-hyp{margin-top:14px;font-size:12px;color:var(--muet)}
+    .pv-prec{margin-top:16px} .pv-bilan th{text-align:left;font-size:12px;color:var(--encre2);font-weight:650;border:0;border-bottom:1px solid #e1e0d9;background:none;padding:8px 2px}
+    .pv-bilan th.num{text-align:right}
     </style>
 
     <div class="pv">
@@ -1736,6 +1721,11 @@ if ($vue === 'previsionnel') {
                 <table class="pv-bilan"><tbody id="pvBilan"></tbody></table>
             </section>
         </div>
+        <section class="pv-carte pv-prec">
+            <h3>Le modèle face à la réalité</h3>
+            <p class="pv-sous" id="pvPrecResume"></p>
+            <table class="pv-bilan"><thead><tr><th>Mois</th><th class="num">Prévu le 1er</th><th class="num">Réel</th><th class="num">Écart</th></tr></thead><tbody id="pvPrec"></tbody></table>
+        </section>
         <p class="pv-hyp" id="pvHyp"></p>
     </div>
 

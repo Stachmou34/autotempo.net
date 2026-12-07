@@ -536,3 +536,49 @@ function prevPrecision($comptes, $minuit, $debutDonnees, $saison = null, $cal = 
     if (!$ecarts) { return null; }
     return array('ecart' => array_sum($ecarts) / count($ecarts), 'couverture' => $dans / $n, 'semainesDans' => $dansSem);
 }
+
+/**
+ * Valeur d'une somme d'éléments par contrat (ex. la rétro) sur une liste de jours :
+ * N contrats (modèle journalier : E[N] = $sm['mu'], Var(N) = $sm['var']) × valeur par contrat de moyenne r̄,
+ * d'écart-type s_r, estimées sur n_r contrats. Variance composée + incertitude de r̄ :
+ *   E = E[N]·r̄ ;  Var = r̄²·Var(N) + E[N]·s_r² + E[N]²·s_r²/n_r.
+ */
+function prevValeur($sm, $r, $sr, $nr) {
+    return array('mu' => $sm['mu'] * $r, 'var' => $r * $r * $sm['var'] + $sm['mu'] * $sr * $sr + ($nr > 0 ? $sm['mu'] * $sm['mu'] * $sr * $sr / $nr : 0.0));
+}
+
+/**
+ * Précision mesurée de la prévision mensuelle d'une valeur par contrat (rétro) :
+ * pour chacun des $nb derniers mois complets, on se place le 1er du mois à 0 h, on ajuste le modèle avec les seules
+ * données d'avant, on prévoit le mois entier (contrats × valeur moyenne des 12 semaines précédentes) et on compare au réel.
+ * $contrats : liste de array(timestamp, valeur) ; $avecCal : fourchettes calibrées à chaque origine (plus long).
+ */
+function prevBacktestMensuel($contrats, $saison, $debutDonnees, $now, $nb = 6, $avecCal = false) {
+    $comptes = array();
+    foreach ($contrats as $c) { $d = date('Y-m-d', $c[0]); $comptes[$d] = (isset($comptes[$d]) ? $comptes[$d] : 0) + 1; }
+    $out = array();
+    for ($k = $nb; $k >= 1; $k--) {
+        $o = mktime(0, 0, 0, (int) date('n', $now) - $k, 1, (int) date('Y', $now));
+        $fin = mktime(0, 0, 0, (int) date('n', $o) + 1, 1, (int) date('Y', $o)); // 1er du mois suivant
+        $m = prevModele($comptes, $o, $debutDonnees, $saison);
+        if (!$m['ok']) { continue; }
+        $vals = array(); $reel = 0.0; $nReel = 0; $debR = prevDecale($o, -PREV_FENETRE);
+        foreach ($contrats as $c) {
+            if ($c[0] >= $debR && $c[0] < $o) { $vals[] = $c[1]; }
+            if ($c[0] >= $o && $c[0] < $fin) { $reel += $c[1]; $nReel++; }
+        }
+        $nr = count($vals);
+        if ($nr < 10) { continue; }
+        $r = array_sum($vals) / $nr; $s2 = 0.0; foreach ($vals as $v) { $s2 += ($v - $r) * ($v - $r); } $sr = sqrt($s2 / ($nr - 1));
+        $dates = array(); for ($x = $o; $x < $fin; $x = prevDecale($x, 1)) { $dates[] = $x; }
+        $sm = prevSomme($m, $dates);
+        $kap = 1.0;
+        if ($avecCal) { $kap = prevKappa(prevCalibration($comptes, $o, $debutDonnees, $saison), count($dates)); }
+        $sm['var'] *= $kap * $kap;
+        $v = prevValeur($sm, $r, $sr, $nr);
+        $e = PREV_Z80 * sqrt($v['var']);
+        $out[] = array('mois' => date('Y-m', $o), 'prevu' => $v['mu'], 'bas' => max(0, $v['mu'] - $e), 'haut' => $v['mu'] + $e, 'reel' => $reel,
+                       'nPrevu' => $sm['mu'], 'nReel' => $nReel, 'r' => $r, 'kappa' => $kap);
+    }
+    return $out;
+}
