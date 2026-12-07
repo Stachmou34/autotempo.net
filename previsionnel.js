@@ -7,7 +7,10 @@
  *   Rétro par contrat : moyenne r̄, écart-type s_r, estimées sur n_r contrats récents.
  *   E[R_m] = E[N_m]·r̄ ;  Cov(R_m, R_m') = r̄²·Cov(N_m, N_m') + [m = m']·E[N_m]·s_r² + E[N_m]·E[N_m']·s_r²/n_r.
  * Dépenses à venir : moyenne μ_D et écart-type s_D des derniers mois complets (6 au plus) ;
- *   Var(D_m) = w_m·s_D², Cov(D_m, D_m') = w_m·w_m'·s_D²/n_D (incertitude sur μ_D), w = part du mois à venir.
+ *   Var(D_m) = w_m·s_D², Cov(D_m, D_m') = w_m·w_m'·s_D²/n_D (incertitude sur μ_D), w = part du mois à venir
+ *   (mois en cours : part des dépenses qui tombe, d'habitude, après le jour d'aujourd'hui — loyer, abonnements…).
+ * Trésorerie au 31/12 (encaissements, pas la rétro) : encaissements du mois t ≈ k × rétro du mois t − L,
+ *   L et k ajustés sur l'historique Qonto ; la rétro des L derniers mois de l'année est encaissée après le 31/12.
  * Résultat avant impôt ~ loi normale (μ, σ²), σ² = Σ Cov(R) + Σ Cov(D).
  * Scénario = quantile : Prudent 10 %, Réaliste 50 %, Ambitieux 90 % (z = −1,2816 ; 0 ; +1,2816).
  * Répartition par mois d'un scénario = espérance conditionnelle sachant le résultat :
@@ -77,12 +80,13 @@
 
     // ── Dépenses ──
     var dp = D.qonto ? statsDepenses(D) : { mu: depManuelle || 0, sd: 0, n: 0 };
+    var fD = D.depReste !== undefined && D.depReste !== null ? D.depReste : f; // part des dépenses du mois encore à venir
     for (m = 0; m < 12; m++) {
       if (!D.qonto) { muD[m] = dp.mu; continue; }
-      muD[m] = m < mc ? D.depN[m] : m === mc ? D.depN[mc] + f * dp.mu : dp.mu;
+      muD[m] = m < mc ? D.depN[m] : m === mc ? D.depN[mc] + fD * dp.mu : dp.mu;
     }
     if (D.qonto && dp.n > 0) {
-      var w = function (i) { return i === mc ? f : 1; };
+      var w = function (i) { return i === mc ? fD : 1; };
       for (m = mc; m < 12; m++) {
         for (k = mc; k < 12; k++) { CD[m][k] = (m === k ? w(m) * dp.sd * dp.sd : 0) + w(m) * w(k) * dp.sd * dp.sd / dp.n; }
       }
@@ -101,7 +105,17 @@
     var depReel = D.qonto ? somme(D.depN.slice(0, mc)) + D.depN[mc] : 0;
     var ca = somme(retro), charges = somme(dep), resultat = ca - charges, impot = impotPME(resultat);
     var depP = somme(D.depP || []), retroP = somme(D.retroP);
-    var resP = D.qonto && depP > 0 ? retroP - depP : null;
+    // N-1 comparable seulement si Qonto couvre les 12 mois de l'an dernier (sinon le résultat N-1 serait surévalué).
+    var resP = D.qonto && D.depPComplet && depP > 0 ? retroP - depP : null;
+    // Trésorerie : encaissements à venir d'ici le 31/12 = k × rétro décalée de L mois, moins ce qui est déjà arrivé ce mois-ci.
+    var T = D.tresor || { L: 1, k: 1, estime: false }, encaisser = 0, aRecevoir = 0;
+    var retroAbs = function (i) { return i >= 0 ? retro[i] : (D.retroP || zeros(12))[12 + i]; };
+    for (m = mc; m < 12; m++) {
+      var attendu = T.k * retroAbs(m - T.L);
+      encaisser += m === mc ? Math.max(0, attendu - (D.encN ? D.encN[mc] : 0)) : attendu;
+    }
+    for (m = 12 - T.L; m < 12; m++) { aRecevoir += T.k * retro[m]; }
+    var decaisser = (dep[mc] - (D.qonto ? D.depN[mc] : 0)) + somme(dep.slice(mc + 1));
     var proba = function (seuil) { return sigma > 0 ? 1 - normale((seuil - mu) / sigma) : (mu > seuil ? 1 : 0); };
     var nRest = S ? somme(S.nMoy) : null, nSd = S ? Math.sqrt(Math.max(0, somme(S.nCov.map(somme)))) : null;
     return {
@@ -110,7 +124,8 @@
       ca: ca, charges: charges, resultat: resultat, impot: impot, net: resultat - impot,
       mu: mu, sigma: sigma, netBas: net(mu - Z80 * sigma), netHaut: net(mu + Z80 * sigma),
       pMieux: resP === null ? null : proba(resP), pPositif: proba(0),
-      tresoFin: D.qonto && D.solde !== null ? D.solde + (ca - retroReel) - (charges - depReel) : null,
+      tresoFin: D.qonto && D.solde !== null ? D.solde + encaisser - decaisser : null,
+      encaisser: encaisser, decaisser: decaisser, aRecevoir: aRecevoir, tresor: T, fD: fD,
       retroP: retroP, resultatP: resP === null ? null : net(resP), // N-1 aussi après impôt
       stat: S, dep0: dp, nRest: nRest, nBas: S ? Math.max(0, nRest - Z80 * nSd) : null, nHaut: S ? nRest + Z80 * nSd : null,
       saisonDispo: saisonDispo, baseRetro: baseRetro
@@ -151,7 +166,12 @@
   function evolution(id, valeur, reference) {
     var el = $(id); if (!el) { return; }
     if (!reference) { el.textContent = ''; return; }
-    var p = (valeur - reference) / Math.abs(reference) * 100;
+    if (reference < 0) { // un pourcentage par rapport à une perte n'a pas de sens : écart en euros
+      el.className = 'pv-evol ' + (valeur >= reference ? 'pv-bon' : 'pv-mauvais');
+      el.textContent = (valeur >= reference ? '▲ +' : '▼ −') + euros(Math.abs(valeur - reference)) + ' vs ' + (D.annee - 1) + ' (perte de ' + euros(-reference) + ')';
+      return;
+    }
+    var p = (valeur - reference) / reference * 100;
     el.className = 'pv-evol ' + (p >= 0 ? 'pv-bon' : 'pv-mauvais');
     el.textContent = (p >= 0 ? '▲ +' : '▼ ') + p.toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' % vs ' + (D.annee - 1);
   }
@@ -239,7 +259,17 @@
       h = 'Historique insuffisant pour le modèle statistique : rétro projetée sur la moyenne des 3 derniers mois (' + euros(r.baseRetro) + ' par mois)'
         + (r.saisonDispo ? ', ajustée selon la saisonnalité de ' + (D.annee - 1) : '') + ', sans fourchette. ';
     }
-    if (D.qonto) { h += 'Dépenses : moyenne de tes ' + d0.n + ' derniers mois complets (' + euros(d0.mu) + ' par mois, écart-type ' + euros(d0.sd) + '). '; }
+    if (D.qonto) {
+      h += 'Dépenses : moyenne de tes ' + d0.n + ' derniers mois complets (' + euros(d0.mu) + ' par mois, écart-type ' + euros(d0.sd) + ')'
+        + (D.depReste !== null && D.depReste !== undefined ? ', dont ' + Math.round(r.fD * 100) + ' % tombent d\'habitude après le ' + D.jc + ' du mois' : '') + '. ';
+      if (r.tresoFin !== null) {
+        h += 'Trésorerie : solde Qonto ' + euros(D.solde) + ' + encaissements attendus ' + euros(r.encaisser) + ' − dépenses à venir ' + euros(r.decaisser)
+          + (r.tresor.estime ? ' ; d\'après ton historique, la rétro d\'un mois arrive ' + (r.tresor.L === 0 ? 'le mois même' : r.tresor.L + ' mois plus tard')
+              + ' (× ' + r.tresor.k.toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ', ' + r.tresor.n + ' mois)' : ' ; tes encaissements Qonto ne suivent pas assez nettement la rétro pour mesurer le délai : un mois de décalage est supposé')
+          + (r.aRecevoir > 0 ? ', donc ' + euros(r.aRecevoir) + ' de rétro ' + D.annee + ' arriveront après le 31/12' : '') + '. ';
+      }
+      if (!D.depPComplet) { h += 'Comparaison avec ' + (D.annee - 1) + ' : Qonto ne couvre pas toute l\'année, le résultat ' + (D.annee - 1) + ' n\'est pas comparé. '; }
+    }
     if (r.sigma > 0) {
       h += 'Le résultat suit une loi normale de moyenne ' + euros(r.mu) + ' et d\'écart-type ' + euros(r.sigma)
         + ' (variances et covariances additionnées) : Prudent = 10e centile, Réaliste = médiane, Ambitieux = 90e centile ; '
@@ -252,6 +282,28 @@
     });
     try { root.localStorage.setItem(CLE, scenario); } catch (e) { /* ignore */ }
   }
+
+  // Précision mesurée : chaque mois prévu le 1er avec les seules données d'avant (indépendant du scénario).
+  (function () {
+    var B = D.backtest || [], tb = $('pvPrec'); if (!tb) { return; }
+    if (!B.length) { texte('pvPrecResume', 'Pas encore assez d\'historique pour mesurer la précision.'); return; }
+    var nomsMois = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+    var ea = 0, es = 0, n = 0;
+    B.forEach(function (b) {
+      var tr = document.createElement('tr'), e = b.reel > 0 ? (b.prevu - b.reel) / b.reel : null;
+      [nomsMois[parseInt(b.mois.slice(5), 10) - 1] + ' ' + b.mois.slice(0, 4), euros(b.prevu), euros(b.reel),
+       e === null ? '—' : (e >= 0 ? '+' : '−') + Math.abs(e * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' %'].forEach(function (v, i) {
+        var td = document.createElement('td'); td.textContent = v; if (i) { td.className = 'num'; } tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+      if (e !== null) { ea += Math.abs(e); es += e; n++; }
+    });
+    if (n) {
+      texte('pvPrecResume', 'La rétro de chacun des ' + n + ' derniers mois, prévue le 1er du mois avec les seules données d\'avant : écart moyen '
+        + (ea / n * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' %, biais moyen ' + (es >= 0 ? '+' : '−')
+        + Math.abs(es / n * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' % (positif = prévision trop haute).');
+    }
+  })();
 
   Array.prototype.forEach.call(document.querySelectorAll('[data-scenario]'), function (b) {
     b.addEventListener('click', function () { scenario = b.getAttribute('data-scenario'); rendre(); });
