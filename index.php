@@ -1997,7 +1997,7 @@ if ($vue === 'devis') {
         return $rcdr + $hono;
     };
 
-    // Croisement des plaques avec les contrats PAYÉS (état P) — même plaque déjà réglée ailleurs
+    // Croisement des plaques avec les contrats PAYÉS (règlement principal en état P), tous apporteurs confondus
     $immats = array();
     foreach ($rows as $r) { $im = trim((string) $r['immat']); if ($im !== '' && !in_array($im, $immats, true)) { $immats[] = $im; } }
     $payeParPlaque = array(); // immat => liste des contrats payés [nc, dd (date_demande), de (date_effet)]
@@ -2012,16 +2012,16 @@ if ($vue === 'devis') {
         foreach ($stP->fetchAll() as $p) { if ($p['immat'] !== '') { $payeParPlaque[$p['immat']][] = $p; } }
     }
 
-    // Un devis est "déjà payé" seulement s'il existe un contrat payé pour la même
-    // plaque ANTÉRIEUR au devis. On retourne le plus récent parmi ceux-là (ou null).
+    // Un devis est « payé ensuite » seulement s'il existe, pour la même plaque, un contrat payé
+    // demandé APRÈS le devis (le client est revenu souscrire). On retourne le premier d'entre eux (ou null).
     $plaquePayee = function ($r) use ($payeParPlaque) {
         $im = $r['immat'];
         if ($im === '' || !isset($payeParPlaque[$im])) { return null; }
         $ts = strtotime($r['date_demande']);
         $best = null;
         foreach ($payeParPlaque[$im] as $c) {
-            if (strtotime($c['dd']) < $ts) {
-                if ($best === null || strtotime($c['dd']) > strtotime($best['dd'])) { $best = $c; }
+            if (strtotime($c['dd']) > $ts) {
+                if ($best === null || strtotime($c['dd']) < strtotime($best['dd'])) { $best = $c; }
             }
         }
         return $best;
@@ -2040,7 +2040,7 @@ if ($vue === 'devis') {
         : 'https://www.jlassure.com/sousfiche/gestion/index.php?view=GTEMRC';
 
     if ($EXPORT === 'csv') {
-        $csv = array(array('Date', 'N devis', 'Societe', 'Client', 'Ville', 'Mobile', 'Mail', 'Immat', 'Vehicule', 'Retro estimee', 'Deja paye (contrat)', 'Anciennete (j)', 'Note'));
+        $csv = array(array('Date', 'N devis', 'Societe', 'Client', 'Ville', 'Mobile', 'Mail', 'Immat', 'Vehicule', 'Retro estimee', 'Contrat paye apres le devis', 'Anciennete (j)', 'Note'));
         foreach ($rows as $r) {
             $age = floor(($aujourdhui - strtotime($r['date_demande'])) / 86400);
             $soc = isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['societe'] : '';
@@ -2059,7 +2059,7 @@ if ($vue === 'devis') {
     <div class="stats">
         <div class="stat"><b><?php echo count($rows); ?></b><span>Devis en attente</span></div>
         <div class="stat"><b><?php echo euros($totRetro); ?></b><span>Rétro estimée cumulée</span></div>
-        <div class="stat"><b style="color:#1a7d49"><?php echo $nbPaye; ?></b><span>Dont plaque déjà payée</span></div>
+        <div class="stat"><b style="color:#1a7d49"><?php echo $nbPaye; ?></b><span>Dont contrat payé ensuite (même plaque)</span></div>
     </div>
     <p><a href="<?php echo h(lienCsv()); ?>" style="display:inline-block;background:#1a7d49;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none">⬇ Exporter en CSV</a></p>
 
@@ -2070,7 +2070,7 @@ if ($vue === 'devis') {
     <table data-m="cartes" data-titre="4" data-fort="8" data-large="6,7,11">
         <thead><tr>
             <th>Date</th><th>N° devis</th><th>Société</th><th>Client</th><th>Ville</th><th>Contact</th>
-            <th>Véhicule</th><th class="num">Rétro est.</th><th>Déjà payé ?</th><th class="ctr">Ancienneté</th><th>Note</th>
+            <th>Véhicule</th><th class="num">Rétro est.</th><th>Payé ensuite ?</th><th class="ctr">Ancienneté</th><th>Note</th>
         </tr></thead>
         <tbody>
         <?php foreach ($rows as $r):
@@ -2090,7 +2090,7 @@ if ($vue === 'devis') {
                 <td><?php echo ($r['cmobile'] !== '' && $r['cmobile'] !== null) ? '<a href="tel:' . h(preg_replace('/[^0-9+]/', '', $r['cmobile'])) . '">' . h($r['cmobile']) . '</a>' : ''; ?><?php echo ($r['cmail'] !== '' && $r['cmail'] !== null) ? '<br><a class="muted" href="mailto:' . h($r['cmail']) . '">' . h($r['cmail']) . '</a>' : ''; ?></td>
                 <td><?php echo h($r['immat']); ?><?php echo $veh !== '' ? ' <span class="muted">' . h($veh) . '</span>' : ''; ?></td>
                 <td class="num"><?php echo euros($retroDevis($r, $mb)); ?></td>
-                <td><?php if ($paye): ?><span style="background:#1a7d49;color:#fff;padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap" title="Contrat payé pour cette plaque (effet <?php echo h(dateFr($paye['de'])); ?>)">💰 <?php echo h($paye['nc']); ?></span><?php else: ?><span class="muted">—</span><?php endif; ?></td>
+                <td><?php if ($paye): ?><span style="background:#1a7d49;color:#fff;padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap" title="Contrat payé pour cette plaque, demandé le <?php echo h(dateFr($paye['dd'])); ?> (après ce devis), effet <?php echo h(dateFr($paye['de'])); ?>">💰 <?php echo h($paye['nc']); ?></span><?php else: ?><span class="muted">—</span><?php endif; ?></td>
                 <td class="ctr"><?php echo (int) $age; ?> j</td>
                 <td style="white-space:normal;max-width:280px;font-size:12px"><?php echo nl2br(h(noteFmt($r['note']))); ?></td>
             </tr>
@@ -2116,7 +2116,9 @@ if ($vue === 'devis') {
     }
     </script>
 
-    <p class="tools">Devis = garanties sans <code>num_contrat</code>. <a href="?t=jl_garantie">jl_garantie</a></p>
+    <p class="tools">Devis = garanties sans <code>num_contrat</code>, statut V.
+        « Payé ensuite » = un contrat existe pour la même immatriculation, tous apporteurs confondus, avec son règlement principal payé (état P)
+        et une date de demande postérieure à celle du devis. <a href="?t=jl_garantie">jl_garantie</a></p>
     </body></html>
     <?php
     exit;
