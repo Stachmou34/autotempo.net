@@ -150,7 +150,16 @@ function css() {
       . 'h1{color:#1f5eff;margin-bottom:2px} h2{margin-top:24px;border-bottom:1px solid #e3e8f0;padding-bottom:6px}'
       . 'code{background:#eef;padding:2px 6px;border-radius:4px} pre{background:#f6f8fc;border:1px solid #dde3ee;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}'
       . '.ok{color:#1a7d49;font-weight:bold} .no{color:#c02b2b;font-weight:bold} .muted{color:#888}'
-      . '.nav{margin:12px 0 6px;border-bottom:2px solid #e3e8f0} .nav a{display:inline-block;padding:8px 16px;text-decoration:none;color:#555;font-weight:600;border-bottom:2px solid transparent;margin-bottom:-2px} .nav a.on{color:#1f5eff;border-bottom-color:#1f5eff}'
+      . '.nav{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px 26px;margin:12px 0 6px;border-bottom:2px solid #e3e8f0}'
+      . '.nav-espace{display:flex;flex-wrap:wrap;align-items:center}'
+      . '@media (min-width:1380px){.nav-espace + .nav-espace{border-left:1px solid #dfe4ee;padding-left:20px}}'
+      . '.nav-titre{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#98a1b0;padding:8px 8px 10px 0;white-space:nowrap}'
+      . '.nav-titre:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px;background:#2a78d6}'
+      . '.nav-gestion .nav-titre:before{background:#1a7d49} .nav-espace.actif .nav-titre{color:#52514e}'
+      . '.nav a{display:inline-block;padding:8px 14px;text-decoration:none;color:#555;font-weight:600;border-bottom:2px solid transparent;margin-bottom:-2px}'
+      . '.nav-production a.on{color:#1f5eff;border-bottom-color:#1f5eff} .nav-gestion a.on{color:#1a7d49;border-bottom-color:#1a7d49}'
+      . '.titre-m small{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2a78d6;margin-bottom:2px}'
+      . '.titre-m small.espace-gestion{color:#1a7d49}'
       . 'table{border-collapse:collapse;width:100%;margin-top:10px;background:#fff;font-size:12px}'
       . 'th,td{border:1px solid #e3e8f0;padding:5px 7px;text-align:left;white-space:nowrap}'
       . 'th{background:#f7f9fd} .num{text-align:right} .ctr{text-align:center}'
@@ -206,9 +215,15 @@ function cssMobile() {
       . '.navm span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
       . '.navm svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}'
       . '.navm .on,.navm-plus.on > summary,.navm-plus[open] > summary{color:#1f5eff}'
+      . '.navm a.g.on,.navm-plus.on.g > summary{color:#1a7d49}'
+      . '.navm-sep{flex:0 0 1px;background:#e3e8f0;margin:8px 2px}'
+      . '.navm-feuille{max-height:calc(100vh - 110px);overflow-y:auto}'
+      . '.navm-titre{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2a78d6;padding:10px 14px 4px}'
+      . '.navm-gestion .navm-titre{color:#1a7d49} .navm-groupe + .navm-groupe{border-top:1px solid #eef0f4;margin-top:4px}'
+      . '.navm-feuille .navm-gestion a.on{background:#eaf6ef;color:#1a7d49}'
       . '.navm-feuille{position:fixed;left:10px;right:10px;bottom:calc(72px + env(safe-area-inset-bottom));background:#fff;border:1px solid #e3e8f0;'
       . 'border-radius:16px;box-shadow:0 12px 32px rgba(16,24,40,.18);padding:6px}'
-      . '.navm-feuille a{display:flex;align-items:center;gap:12px;padding:13px 14px;border-radius:10px;color:#222;text-decoration:none;font-size:16px;font-weight:600}'
+      . '.navm-feuille a{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;color:#222;text-decoration:none;font-size:16px;font-weight:600}'
       . '.navm-feuille a.on{background:#eef3ff;color:#1f5eff} .navm-feuille svg{width:22px;height:22px}'
       // Filtres : raccourcis en ligne, le reste derrière « Filtres »
       . '.filtres-bloc{margin:10px 0 14px}'
@@ -452,26 +467,41 @@ $onglets = array(
     'renouvellements' => array('Renouvellements', 'Renouv.', '<path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M4 13a8 8 0 0 0 14.5 4.5L21 15"/><path d="M3 4v5h5M21 20v-5h-5"/>'),
     'depenses'        => array('Dépenses', 'Dépenses', '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>'),
 );
-$principaux = array('bordereau', 'activite', 'compta', 'previsionnel'); // le reste sous « Plus » sur téléphone
+// Deux espaces séparés : PRODUCTION (l'activité commerciale) et GESTION (l'argent : rétro due, compta, dépenses, prévisions).
+$espaces = array(
+    'production' => array('Production', array('activite', 'production', 'devis', 'renouvellements', 'concurrence')),
+    'gestion'    => array('Gestion', array('bordereau', 'compta', 'depenses', 'previsionnel')),
+);
+$espaceVue = in_array($vue, $espaces['production'][1], true) ? 'production' : 'gestion';
+$principaux = array('activite', 'production', 'bordereau', 'compta'); // barre du bas sur téléphone : 2 + 2, le reste dans « Menu »
 $icone = function ($k) use ($onglets) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' . $onglets[$k][2] . '</svg>'; };
-echo '<div class="nav">';
-foreach ($onglets as $k => $o) { echo '<a href="?vue=' . $k . '"' . ($vue === $k ? ' class="on"' : '') . '>' . h($o[0]) . '</a>'; }
-echo '</div>';
+echo '<nav class="nav" aria-label="Onglets">';
+foreach ($espaces as $e => $es) {
+    echo '<div class="nav-espace nav-' . $e . ($espaceVue === $e ? ' actif' : '') . '" role="group" aria-label="' . $es[0] . '"><span class="nav-titre">' . $es[0] . '</span>';
+    foreach ($es[1] as $k) { echo '<a href="?vue=' . $k . '"' . ($vue === $k ? ' class="on" aria-current="page"' : '') . '>' . h($onglets[$k][0]) . '</a>'; }
+    echo '</div>';
+}
+echo '</nav>';
 echo '<nav class="navm" aria-label="Onglets">';
-foreach ($principaux as $k) {
-    echo '<a href="?vue=' . $k . '"' . ($vue === $k ? ' class="on" aria-current="page"' : '') . '>' . $icone($k) . '<span>' . h($onglets[$k][1]) . '</span></a>';
+foreach ($principaux as $i => $k) {
+    if ($i === 2) { echo '<span class="navm-sep" aria-hidden="true"></span>'; } // séparation Production | Gestion
+    $g = in_array($k, $espaces['gestion'][1], true) ? 'g' : 'p';
+    echo '<a href="?vue=' . $k . '" class="' . $g . ($vue === $k ? ' on" aria-current="page' : '') . '">' . $icone($k) . '<span>' . h($onglets[$k][1]) . '</span></a>';
 }
 $dansPlus = !in_array($vue, $principaux, true);
-echo '<details class="navm-plus' . ($dansPlus ? ' on' : '') . '"><summary>'
-   . '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>'
-   . '<span>' . ($dansPlus ? h($onglets[$vue][1]) : 'Plus') . '</span></summary><div class="navm-feuille">';
-foreach ($onglets as $k => $o) {
-    if (in_array($k, $principaux, true)) { continue; }
-    echo '<a href="?vue=' . $k . '"' . ($vue === $k ? ' class="on"' : '') . '>' . $icone($k) . h($o[0]) . '</a>';
+echo '<details class="navm-plus' . ($dansPlus ? ' on ' . ($espaceVue === 'gestion' ? 'g' : 'p') : '') . '"><summary>'
+   . '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
+   . '<span>' . ($dansPlus ? h($onglets[$vue][1]) : 'Menu') . '</span></summary><div class="navm-feuille">';
+foreach ($espaces as $e => $es) {
+    echo '<div class="navm-groupe navm-' . $e . '"><div class="navm-titre">' . $es[0] . '</div>';
+    foreach ($es[1] as $k) { echo '<a href="?vue=' . $k . '"' . ($vue === $k ? ' class="on"' : '') . '>' . $icone($k) . h($onglets[$k][0]) . '</a>'; }
+    echo '</div>';
 }
 echo '</div></details></nav>';
 // Titre de la page sur téléphone (Activité et Prévisionnel ont déjà le leur).
-if ($vue !== 'activite' && $vue !== 'previsionnel') { echo '<div class="titre-m">' . h($onglets[$vue][0]) . '</div>'; }
+if ($vue !== 'activite' && $vue !== 'previsionnel') {
+    echo '<div class="titre-m"><small class="espace-' . $espaceVue . '">' . $espaces[$espaceVue][0] . '</small>' . h($onglets[$vue][0]) . '</div>';
+}
 
 // Formulaire de filtres commun (période + société), + état/tri pour le bordereau.
 // Sur téléphone : raccourcis de période toujours visibles, le reste replié derrière le bouton « Filtres ».
