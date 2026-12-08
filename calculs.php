@@ -13,14 +13,16 @@ if (!function_exists('catCam')) {
     function catCam($c) { return in_array((string) $c, array('TCP', 'CAM3', 'CAM4', 'REM2', 'REM3', 'TRA'), true); }
 }
 if (!function_exists('retroLigne')) {
-    /** Rétro d'une ligne garantie + règlement (même calcul que le bordereau et la production). */
-    function retroLigne($r, $mb) {
+    /** Rétro d'une ligne garantie + règlement, en deux parts : array(commission RC DR, honoraires) (même calcul que le bordereau). */
+    function retroDetail($r, $mb) {
         $montant = num($r['note3']); if ($r['etat'] === 'A' || $r['etat'] === 'R') { $montant = 0; }
         $prime_esc = num($r['pa']); $pv = $prime_esc + num($r['r_marge']) + num($r['r_hono']);
         if ($mb == 1) { $base = catCam($r['categorie']) ? ($pv - 1) : $pv; $rcdr = round(($base - $prime_esc) * 0.4764, 2); $hono = round(num($r['id_lb2']), 2); }
         else          { $rcdr = round($montant - $pv - num($r['prix_assitance']) - num($r['prix_pj']), 2); $hono = 0; }
-        return max(0, $rcdr) + max(0, $hono);
+        return array(max(0, $rcdr), max(0, $hono));
     }
+    /** Rétro totale d'une ligne (production, bordereau, prévisionnel). */
+    function retroLigne($r, $mb) { $d = retroDetail($r, $mb); return $d[0] + $d[1]; }
 }
 
 /** Mois de référence des dépenses : les 6 derniers mois complets relevés par Qonto (array(année, mois, dépenses)). */

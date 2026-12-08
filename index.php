@@ -418,7 +418,7 @@ if (count($societes) <= 1) {
 
 // Vue courante (BI)
 $vue = isset($_GET['vue']) ? $_GET['vue'] : 'bordereau';
-if (!in_array($vue, array('bordereau', 'production', 'activite', 'previsionnel', 'concurrence', 'depenses', 'devis', 'renouvellements'), true)) { $vue = 'bordereau'; }
+if (!in_array($vue, array('bordereau', 'production', 'activite', 'previsionnel', 'compta', 'concurrence', 'depenses', 'devis', 'renouvellements'), true)) { $vue = 'bordereau'; }
 $annee = (isset($_GET['annee']) && preg_match('/^\d{4}$/', $_GET['annee'])) ? (int) $_GET['annee'] : (int) date('Y');
 $moisSel = (isset($_GET['mois']) && preg_match('/^(1[0-2]|[1-9])$/', $_GET['mois'])) ? (int) $_GET['mois'] : (int) date('n');
 
@@ -446,12 +446,13 @@ $onglets = array(
     'production'      => array('Production', 'Production', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
     'activite'        => array('Activité', 'Activité', '<path d="M3 12h4l3-8 4 16 3-8h4"/>'),
     'previsionnel'    => array('Prévisionnel', 'Prévisions', '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
+    'compta'          => array('Compta', 'Compta', '<path d="M4 4h16v16H4z"/><path d="M12 4v16M4 9h16M7 13.5h2M15 13.5h2M7 17h2M15 17h2"/>'),
     'concurrence'     => array('Concurrence', 'Concurr.', '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>'),
     'devis'           => array('Devis', 'Devis', '<path d="M9 5H6v16h12V5h-3"/><path d="M9 3h6v4H9zM9 12h6M9 16h4"/>'),
     'renouvellements' => array('Renouvellements', 'Renouv.', '<path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M4 13a8 8 0 0 0 14.5 4.5L21 15"/><path d="M3 4v5h5M21 20v-5h-5"/>'),
     'depenses'        => array('Dépenses', 'Dépenses', '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>'),
 );
-$principaux = array('bordereau', 'production', 'activite', 'previsionnel'); // le reste sous « Plus » sur téléphone
+$principaux = array('bordereau', 'activite', 'compta', 'previsionnel'); // le reste sous « Plus » sur téléphone
 $icone = function ($k) use ($onglets) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' . $onglets[$k][2] . '</svg>'; };
 echo '<div class="nav">';
 foreach ($onglets as $k => $o) { echo '<a href="?vue=' . $k . '"' . ($vue === $k ? ' class="on"' : '') . '>' . h($o[0]) . '</a>'; }
@@ -476,9 +477,9 @@ if ($vue !== 'activite' && $vue !== 'previsionnel') { echo '<div class="titre-m"
 // Sur téléphone : raccourcis de période toujours visibles, le reste replié derrière le bouton « Filtres ».
 $labelPeriode = ($vue === 'renouvellements') ? 'Échéance du' : 'Période du';
 $moisNoms = array('Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre');
-$avecAnnee = ($vue === 'production' || $vue === 'concurrence' || $vue === 'depenses');
+$avecAnnee = ($vue === 'production' || $vue === 'concurrence' || $vue === 'depenses' || $vue === 'compta');
 $avecPeriode = ($vue !== 'production');
-$avecSoc = ($vue !== 'concurrence' && $vue !== 'depenses');
+$avecSoc = ($vue !== 'concurrence' && $vue !== 'depenses' && $vue !== 'compta');
 $resume = array();
 if ($avecAnnee) { $resume[] = $annee; }
 if ($vue === 'production') { $resume[] = $moisNoms[$moisSel - 1]; }
@@ -1732,6 +1733,369 @@ if ($vue === 'previsionnel') {
     <script>window.PV = <?php echo json_encode($pv); ?>;</script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
     <script src="previsionnel.js?v=<?php echo (int) $jsV; ?>"></script>
+    </body></html>
+    <?php
+    exit;
+}
+
+// =================================================================
+//  VUE COMPTA : charges (dépenses Qonto) d'un côté, produits (production, rétro JLASSURE) de l'autre,
+//  compte de résultat mensuel, rapprochement rétro ↔ encaissements, exports pour le comptable
+// =================================================================
+if ($vue === 'compta') {
+    $moisLbl = array('Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc');
+    $moisLong = array('janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre');
+    $anCourant = (int) date('Y');
+    $anDeb = sprintf('%04d-01-01', $annee);
+    $anFin = min(sprintf('%04d-12-31', $annee), date('Y-m-d'));
+    $finP = min($date_fin, date('Y-m-d'));
+    $maxMois = ($annee === $anCourant) ? (int) date('n') : 12;
+
+    // ── Produits : rétro JLASSURE contrat par contrat (même calcul que la Production et le bordereau) ──
+    $prodMois = array(); for ($m = 1; $m <= 12; $m++) { $prodMois[$m] = array('retro' => 0.0, 'rcdr' => 0.0, 'hono' => 0.0, 'gids' => array()); }
+    $prodMoisP = array_fill(1, 12, 0.0); // année précédente (rapprochement de janvier)
+    $prodPer = array('retro' => 0.0, 'rcdr' => 0.0, 'hono' => 0.0, 'gids' => array(), 'soc' => array(), 'etat' => array());
+    $journalProd = array(); $retroRows = array();
+    if ($ids) {
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $st = $pdo->prepare("SELECT g.id AS gid, g.id_app, g.num_contrat AS nc, DATE(g.date_demande) AS d, g.prix_assitance, g.prix_pj, g.id_lb2,
+                                    r.note3, r.pa, r.marge AS r_marge, r.honoraire AS r_hono, r.etat, v.categorie AS categorie,
+                                    cl.nom AS cnom, cl.prenom AS cprenom
+                             FROM jl_garantie g
+                             JOIN jl_reglement r ON r.id_garantie = g.id
+                             LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
+                             LEFT JOIN jl_client cl ON cl.id = g.id_cli
+                             WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND DATE(g.date_demande) BETWEEN ? AND ?");
+        $p = $ids; $p[] = min(sprintf('%04d-01-01', $annee - 1), $date_deb); $p[] = max(sprintf('%04d-12-31', $annee), $date_fin);
+        $st->execute($p);
+        foreach ($st->fetchAll() as $r) {
+            $mb = isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['mb'] : 0;
+            list($rc, $ho) = retroDetail($r, $mb); $tot = $rc + $ho;
+            $y = (int) substr($r['d'], 0, 4); $m = (int) substr($r['d'], 5, 2); $gid = (int) $r['gid'];
+            if ($y === $annee) {
+                $prodMois[$m]['retro'] += $tot; $prodMois[$m]['rcdr'] += $rc; $prodMois[$m]['hono'] += $ho; $prodMois[$m]['gids'][$gid] = 1;
+                $retroRows[] = array('date' => $r['d'], 'gid' => $gid, 'retro' => $tot);
+            } elseif ($y === $annee - 1) { $prodMoisP[$m] += $tot; }
+            if ($r['d'] >= $date_deb && $r['d'] <= $date_fin) {
+                $soc = isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['societe'] : '?';
+                $et = isset($etatLabels[$r['etat']]) ? $etatLabels[$r['etat']] : ($r['etat'] !== '' ? $r['etat'] : '?');
+                $prodPer['retro'] += $tot; $prodPer['rcdr'] += $rc; $prodPer['hono'] += $ho; $prodPer['gids'][$gid] = 1;
+                if (!isset($prodPer['soc'][$soc])) { $prodPer['soc'][$soc] = array('montant' => 0.0, 'gids' => array()); }
+                $prodPer['soc'][$soc]['montant'] += $tot; $prodPer['soc'][$soc]['gids'][$gid] = 1;
+                if (!isset($prodPer['etat'][$et])) { $prodPer['etat'][$et] = array('montant' => 0.0, 'gids' => array()); }
+                $prodPer['etat'][$et]['montant'] += $tot; $prodPer['etat'][$et]['gids'][$gid] = 1;
+                $journalProd[] = array($r['d'], $r['nc'], trim($r['cnom'] . ' ' . $r['cprenom']), $soc, $et, $rc, $ho);
+            }
+        }
+    }
+    $nbcPer = count($prodPer['gids']);
+    $triMontant = function ($a, $b) { return $a['montant'] == $b['montant'] ? 0 : ($a['montant'] < $b['montant'] ? 1 : -1); };
+    uasort($prodPer['soc'], $triMontant); uasort($prodPer['etat'], $triMontant);
+
+    // ── Charges : Qonto (lecture seule) ──
+    $cfgQ = qontoConfig(); $qontoOk = false; $msgQ = ''; $tx = array(); $soldes = 0.0;
+    if ($cfgQ === null) { $msgQ = 'Qonto n\'est pas connecté (' . qontoProbleme() . ') : les charges ne sont pas disponibles. Voir l\'onglet Dépenses pour le configurer.'; }
+    else {
+        try {
+            $refresh = isset($_GET['rafraichir']);
+            $org = qontoOrganisation($cfgQ, $refresh);
+            foreach ($org['comptes'] as $c) { $soldes += $c['solde']; }
+            $tx = qontoTransactions($cfgQ, $org, sprintf('%04d-01-01', $annee - 1), $anFin, $refresh);
+            if ($date_deb < sprintf('%04d-01-01', $annee - 1) || $finP > $anFin) {
+                foreach (qontoTransactions($cfgQ, $org, $date_deb, $finP, $refresh) as $t) { if ($t['date'] < sprintf('%04d-01-01', $annee - 1) || $t['date'] > $anFin) { $tx[] = $t; } }
+            }
+            $qontoOk = true;
+        } catch (Exception $e) { $msgQ = 'Lecture Qonto impossible : ' . $e->getMessage(); }
+    }
+    $ag = qontoAgreger($tx, $retroRows, $annee, $date_deb, $date_fin);
+    $agP = qontoAgreger($tx, array(), $annee - 1, '0', '0');
+    $per = $ag['per'];
+    // Encaissements de la période par payeur, et justificatifs manquants.
+    $payeurs = array(); $sansJustif = array();
+    foreach ($tx as $t) {
+        if ($t['interne'] || $t['date'] < $date_deb || $t['date'] > $date_fin) { continue; }
+        if ($t['sens'] !== 'debit') { qontoCumul($payeurs, $t['tiers'] !== '' ? $t['tiers'] : '(inconnu)', $t['montant']); }
+        elseif (!$t['justif']) { $sansJustif[] = $t; }
+    }
+    uasort($payeurs, 'qontoTriMontant'); usort($sansJustif, 'qontoTriDate');
+
+    // ── Compte de résultat mensuel de l'année ──
+    $cr = array(); $cumul = 0.0; $totCr = array('retro' => 0.0, 'rcdr' => 0.0, 'hono' => 0.0, 'dep' => 0.0, 'enc' => 0.0, 'nbc' => 0);
+    for ($m = 1; $m <= $maxMois; $m++) {
+        $pr = $prodMois[$m]; $dep = $ag['mois'][$m]['dep']; $res = $pr['retro'] - $dep; $cumul += $res;
+        $cr[$m] = array('retro' => $pr['retro'], 'rcdr' => $pr['rcdr'], 'hono' => $pr['hono'], 'dep' => $dep, 'res' => $res, 'cumul' => $cumul,
+                        'enc' => $ag['mois'][$m]['enc'], 'nbc' => count($pr['gids']));
+        foreach ($totCr as $k => $v) { $totCr[$k] += $cr[$m][$k]; }
+    }
+    $resPer = $prodPer['retro'] - $per['dep'];
+
+    // ── Rapprochement : la rétro du mois M est-elle arrivée sur Qonto ? (délai L mesuré comme dans le Prévisionnel) ──
+    $Rs = array(); $Es = array(); $Ds = array();
+    for ($m = 1; $m <= 12; $m++) { $Rs[] = $prodMoisP[$m]; $Es[] = $agP['mois'][$m]['enc']; $Ds[] = $agP['mois'][$m]['dep']; }
+    for ($m = 1; $m <= 12; $m++) { $Rs[] = $prodMois[$m]['retro']; $Es[] = $ag['mois'][$m]['enc']; $Ds[] = $ag['mois'][$m]['dep']; }
+    $dec = ($qontoOk && $annee === $anCourant) ? pvDecalageEncaissement($Rs, $Es, $Ds, (int) date('n')) : null;
+    $L = ($dec && $dec['fiable']) ? $dec['L'] : 1;
+    $rappro = array(); $resteAPercevoir = 0.0;
+    if ($qontoOk) {
+        for ($m = 1; $m <= $maxMois; $m++) {
+            $mp = $m + $L; $du = $prodMois[$m]['retro'];
+            $paye = $mp <= 12 ? $Es[12 + $mp - 1] : null;               // encaissements du mois de paiement attendu
+            $echu = $annee < $anCourant ? $mp <= 12 : $mp < (int) date('n'); // mois de paiement terminé ?
+            if (!$echu) { $resteAPercevoir += $mp <= $maxMois && $paye !== null ? max(0, $du - $paye) : $du; }
+            $rappro[$m] = array('du' => $du, 'mp' => $mp, 'paye' => ($mp <= $maxMois) ? $paye : null, 'echu' => $echu);
+        }
+    }
+
+    // ── Exports pour le comptable ──
+    $journal = isset($_GET['journal']) ? $_GET['journal'] : '';
+    if ($EXPORT === 'csv') {
+        $f2 = function ($v) { return number_format($v, 2, ',', ''); };
+        if ($journal === 'produits') {
+            $csv = array(array('Date', 'N contrat', 'Client', 'Societe', 'Etat reglement', 'Commission RC DR', 'Honoraires', 'Total retro'));
+            usort($journalProd, function ($a, $b) { return strcmp($a[0], $b[0]); });
+            foreach ($journalProd as $j) { $csv[] = array($j[0], $j[1], $j[2], $j[3], $j[4], $f2($j[5]), $f2($j[6]), $f2($j[5] + $j[6])); }
+            csvOut('compta_produits_' . $date_deb . '_' . $date_fin . '.csv', $csv);
+        }
+        if ($journal === 'resultat') {
+            $csv = array(array('Mois', 'Produits (retro)', 'dont commissions RC DR', 'dont honoraires', 'Charges (depenses)', 'Resultat', 'Resultat cumule', 'Encaissements Qonto', 'Contrats'));
+            foreach ($cr as $m => $v) { $csv[] = array($annee . '-' . sprintf('%02d', $m), $f2($v['retro']), $f2($v['rcdr']), $f2($v['hono']), $f2($v['dep']), $f2($v['res']), $f2($v['cumul']), $f2($v['enc']), $v['nbc']); }
+            csvOut('compta_resultat_' . $annee . '.csv', $csv);
+        }
+        $csv = array(array('Date', 'Sens', 'Tiers', 'Categorie', 'Type', 'Compte', 'Montant', 'Justificatif', 'Virement interne', 'Note'));
+        foreach ($ag['export'] as $t) {
+            $csv[] = array($t['date'], $t['sens'] === 'debit' ? 'Depense' : 'Encaissement', $t['tiers'], $t['categorie'], qontoTypeLibelle($t['type']), $t['compte'],
+                           ($t['sens'] === 'debit' ? '-' : '') . $f2($t['montant']), $t['justif'] ? 'oui' : 'non', $t['interne'] ? 'oui' : '', $t['note']);
+        }
+        csvOut('compta_charges_' . $date_deb . '_' . $date_fin . '.csv', $csv);
+    }
+
+    $pc = function ($a, $b) { return $b > 0 ? round($a / $b * 100, 1) : 0; };
+    $barres = function ($liste, $total, $coul) use ($pc) {
+        $h = '';
+        foreach ($liste as $nom => $c) {
+            $n = isset($c['gids']) ? count($c['gids']) : $c['nb'];
+            $h .= '<li><div class="cp-ligne"><span>' . h($nom) . '</span><b>' . euros($c['montant']) . '</b></div>'
+                . '<div class="cp-barre"><i style="width:' . max(1, $pc($c['montant'], $total)) . '%;background:' . $coul . '"></i></div>'
+                . '<div class="cp-detail">' . number_format($pc($c['montant'], $total), 1, ',', ' ') . ' % · ' . $n . ' ' . (isset($c['gids']) ? 'contrat' : 'opération') . ($n > 1 ? 's' : '') . '</div></li>';
+        }
+        return $h;
+    };
+    $qR = $_GET; unset($qR['export'], $qR['journal']); $qR['rafraichir'] = 1;
+    $cLbl = array(); $cProd = array(); $cDep = array(); $cCum = array();
+    foreach ($cr as $m => $v) { $cLbl[] = $moisLbl[$m - 1]; $cProd[] = round($v['retro'], 2); $cDep[] = round($v['dep'], 2); $cCum[] = round($v['cumul'], 2); }
+    ?>
+    <style>
+    .cp{--bleu:#2a78d6;--orange:#eb6834;--vert:#1a7d49;--rouge:#c02b2b;--encre:#0b0b0b;--encre2:#52514e;--muet:#898781;--trait:rgba(11,11,11,.08);color:var(--encre)}
+    .cp h3{margin:0 0 4px;font-size:16px;font-weight:650}
+    .cp-sous{margin:2px 0 0;color:var(--encre2);font-size:13px}
+    .cp-carte{background:#fff;border:1px solid var(--trait);border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 14px rgba(16,24,40,.04)}
+    .cp-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin:14px 0 16px}
+    .cp-kpi{background:#fff;border:1px solid var(--trait);border-radius:14px;padding:14px 16px}
+    .cp-kpi span{display:block;font-size:12px;color:var(--encre2)} .cp-kpi b{display:block;font-size:22px;letter-spacing:-.02em;margin:4px 0 2px}
+    .cp-kpi small{font-size:12px;color:var(--muet)}
+    .cp-kpi.cp-res{background:linear-gradient(120deg,#0d2350 0%,#173f9e 60%,#1f5eff 100%);border:0;color:#fff} .cp-kpi.cp-res span,.cp-kpi.cp-res small{color:rgba(255,255,255,.85)}
+    .cp-bascule{display:none}
+    .cp-t{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+    .cp-cote{border-top:4px solid var(--orange)} .cp-produits{border-top-color:var(--bleu)}
+    .cp-total{display:flex;justify-content:space-between;align-items:baseline;margin:10px 0 4px;padding-bottom:10px;border-bottom:1px solid #eef0f4}
+    .cp-total b{font-size:30px;letter-spacing:-.02em} .cp-charges .cp-total b{color:var(--orange)} .cp-produits .cp-total b{color:var(--bleu)}
+    .cp-bloc{margin-top:16px} .cp-bloc h4{margin:0 0 8px;font-size:13px;font-weight:650;color:var(--encre2);text-transform:uppercase;letter-spacing:.04em}
+    .cp-liste{list-style:none;margin:0;padding:0} .cp-liste li{padding:7px 0;border-bottom:1px solid #f1f2f5}
+    .cp-ligne{display:flex;justify-content:space-between;gap:10px;font-size:14px} .cp-ligne b{font-variant-numeric:tabular-nums;white-space:nowrap}
+    .cp-barre{height:6px;background:#f1f2f5;border-radius:3px;margin-top:5px;overflow:hidden} .cp-barre i{display:block;height:100%;border-radius:3px}
+    .cp-detail{font-size:12px;color:var(--muet);margin-top:2px}
+    .cp-deux{display:grid;grid-template-columns:1fr 1fr;gap:10px} .cp-deux div{background:#f7f9fd;border-radius:10px;padding:10px 12px}
+    .cp-deux span{display:block;font-size:12px;color:var(--encre2)} .cp-deux b{font-size:17px}
+    .cp-alerte{background:#fff7e6;border:1px solid #f5d79a;color:#6b4e00;border-radius:12px;padding:10px 14px;font-size:14px}
+    .cp-lien{display:inline-block;margin-top:12px;font-size:14px;font-weight:600;text-decoration:none}
+    .cp-exports{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+    .cp-exports a{background:#1a7d49;color:#fff;padding:8px 14px;border-radius:8px;text-decoration:none;font-size:14px}
+    .cp-bas{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;margin-top:16px}
+    .cp-graph{position:relative;height:300px;margin-top:10px}
+    .cp table{font-size:13px} .cp td.neg{color:var(--rouge)} .cp td.pos{color:var(--vert)}
+    @media (max-width:1100px){.cp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.cp-bas{grid-template-columns:minmax(0,1fr)}}
+    @media (max-width:700px){
+      .cp-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px} .cp-kpi{padding:12px} .cp-kpi b{font-size:19px}
+      .cp-kpi.cp-res{grid-column:1/-1} .cp-expl{display:none}
+      .cp-bascule{display:flex;background:#e6eaf2;border-radius:12px;padding:4px;gap:4px;margin:0 0 12px;position:sticky;top:48px;z-index:5}
+      .cp-bascule button{flex:1;border:0;background:transparent;padding:10px;border-radius:9px;font:inherit;font-size:15px;font-weight:650;color:var(--encre2)}
+      .cp-bascule button[aria-selected=true]{background:#fff;color:var(--encre);box-shadow:0 1px 4px rgba(16,24,40,.14)}
+      .cp-t{grid-template-columns:minmax(0,1fr)}
+      .js .cp-t[data-cote=charges] .cp-produits,.js .cp-t[data-cote=produits] .cp-charges{display:none}
+      .cp-carte{padding:14px 16px} .cp-total b{font-size:26px} .cp-graph{height:240px}
+    }
+    </style>
+
+    <div class="cp">
+        <p class="cp-sous">Du <strong><?php echo dateFr($date_deb); ?></strong> au <strong><?php echo dateFr($date_fin); ?></strong> · compte de résultat mensuel : <strong><?php echo $annee; ?></strong>
+            <span class="cp-expl">· produits = rétro JLASSURE à la date de souscription (même calcul que le bordereau), charges = dépenses Qonto (virements entre tes comptes exclus)</span>
+            <?php if ($qontoOk): ?>· données Qonto du <?php echo date('d/m/Y à H:i', qontoDonneesDu()); ?> · <a href="<?php echo h('?' . http_build_query($qR)); ?>">Rafraîchir</a><?php endif; ?></p>
+        <?php if ($msgQ !== ''): ?><p class="cp-alerte">ℹ️ <?php echo h($msgQ); ?></p><?php endif; ?>
+
+        <div class="cp-kpis">
+            <div class="cp-kpi"><span>Produits (rétro)</span><b style="color:var(--bleu)"><?php echo euros($prodPer['retro']); ?></b><small><?php echo $nbcPer; ?> contrat<?php echo $nbcPer > 1 ? 's' : ''; ?></small></div>
+            <div class="cp-kpi"><span>Charges (dépenses)</span><b style="color:var(--orange)"><?php echo $qontoOk ? euros($per['dep']) : '—'; ?></b><small><?php echo $qontoOk ? $per['nbDep'] . ' opération' . ($per['nbDep'] > 1 ? 's' : '') : 'Qonto requis'; ?></small></div>
+            <div class="cp-kpi cp-res"><span>Résultat (produits − charges)</span><b><?php echo $qontoOk ? euros($resPer) : '—'; ?></b><small><?php echo ($qontoOk && $prodPer['retro'] > 0) ? 'marge ' . number_format($resPer / $prodPer['retro'] * 100, 1, ',', ' ') . ' %' : '&nbsp;'; ?></small></div>
+            <div class="cp-kpi"><span>Encaissé sur Qonto</span><b><?php echo $qontoOk ? euros($per['enc']) : '—'; ?></b><small>sur la période</small></div>
+            <div class="cp-kpi"><span>Rétro à percevoir</span><b><?php echo $qontoOk && $annee === $anCourant ? euros($resteAPercevoir) : '—'; ?></b><small><?php echo $qontoOk && $annee === $anCourant ? 'pas encore arrivée sur Qonto' : '&nbsp;'; ?></small></div>
+            <div class="cp-kpi"><span>Trésorerie</span><b><?php echo $qontoOk ? euros($soldes) : '—'; ?></b><small>solde Qonto actuel</small></div>
+        </div>
+
+        <div class="cp-bascule" role="tablist" aria-label="Côté du compte de résultat">
+            <button type="button" role="tab" data-cote="charges" aria-selected="false">Charges</button>
+            <button type="button" role="tab" data-cote="produits" aria-selected="true">Produits</button>
+        </div>
+        <div class="cp-t" data-cote="produits">
+            <section class="cp-carte cp-cote cp-charges" aria-label="Charges">
+                <h3>Charges</h3>
+                <p class="cp-sous">Dépenses relevées sur Qonto</p>
+                <?php if (!$qontoOk): ?>
+                    <p class="cp-alerte" style="margin-top:12px">Qonto n'est pas connecté : configure-le depuis l'onglet <a href="?vue=depenses">Dépenses</a>.</p>
+                <?php else: ?>
+                <div class="cp-total"><span><?php echo $per['nbDep']; ?> opération<?php echo $per['nbDep'] > 1 ? 's' : ''; ?></span><b><?php echo euros($per['dep']); ?></b></div>
+                <div class="cp-deux">
+                    <div><span>Par contrat vendu</span><b><?php echo $nbcPer ? euros($per['dep'] / $nbcPer) : '—'; ?></b></div>
+                    <div><span>Justificatifs manquants</span><b style="color:<?php echo $sansJustif ? '#d98a00' : 'var(--vert)'; ?>"><?php echo count($sansJustif); ?></b></div>
+                </div>
+                <div class="cp-bloc"><h4>Par catégorie</h4>
+                    <ul class="cp-liste"><?php echo $barres($ag['cats'], $per['dep'], 'var(--orange)'); ?></ul>
+                    <?php if (!$ag['cats']): ?><p class="muted">Aucune dépense sur la période.</p><?php endif; ?>
+                </div>
+                <div class="cp-bloc"><h4>Principaux fournisseurs</h4>
+                    <ul class="cp-liste"><?php echo $barres(array_slice($ag['tiers'], 0, 6, true), $per['dep'], '#f2a07f'); ?></ul>
+                </div>
+                <?php if ($sansJustif): ?>
+                <div class="cp-bloc"><h4>À justifier dans Qonto (<?php echo count($sansJustif); ?>)</h4>
+                    <ul class="cp-liste">
+                    <?php foreach (array_slice($sansJustif, 0, 12) as $t): ?>
+                        <li><div class="cp-ligne"><span><?php echo dateFr($t['date']); ?> · <?php echo h($t['tiers']); ?></span><b><?php echo euros($t['montant']); ?></b></div></li>
+                    <?php endforeach; ?>
+                    </ul>
+                    <?php if (count($sansJustif) > 12): ?><p class="cp-detail"><?php echo count($sansJustif) - 12; ?> autre(s) dans l'export des charges.</p><?php endif; ?>
+                </div>
+                <?php endif; ?>
+                <?php if ($per['nbInterne']): ?><p class="cp-detail">Virements entre tes comptes exclus : <?php echo $per['nbInterne']; ?> (<?php echo euros($per['interne']); ?>).</p><?php endif; ?>
+                <a class="cp-lien" href="?vue=depenses&amp;annee=<?php echo $annee; ?>&amp;date_deb=<?php echo h($date_deb); ?>&amp;date_fin=<?php echo h($date_fin); ?>">Toutes les opérations → Dépenses</a>
+                <?php endif; ?>
+            </section>
+
+            <section class="cp-carte cp-cote cp-produits" aria-label="Produits">
+                <h3>Produits</h3>
+                <p class="cp-sous">Production : rétro JLASSURE des contrats souscrits sur la période</p>
+                <div class="cp-total"><span><?php echo $nbcPer; ?> contrat<?php echo $nbcPer > 1 ? 's' : ''; ?></span><b><?php echo euros($prodPer['retro']); ?></b></div>
+                <div class="cp-deux">
+                    <div><span>Commissions RC DR</span><b><?php echo euros($prodPer['rcdr']); ?></b></div>
+                    <div><span>Honoraires</span><b><?php echo euros($prodPer['hono']); ?></b></div>
+                    <div><span>Rétro moyenne par contrat</span><b><?php echo $nbcPer ? euros($prodPer['retro'] / $nbcPer) : '—'; ?></b></div>
+                    <div><span>Encaissé sur Qonto</span><b><?php echo $qontoOk ? euros($per['enc']) : '—'; ?></b></div>
+                </div>
+                <div class="cp-bloc"><h4>Par société</h4>
+                    <ul class="cp-liste"><?php echo $barres($prodPer['soc'], $prodPer['retro'], 'var(--bleu)'); ?></ul>
+                    <?php if (!$prodPer['soc']): ?><p class="muted">Aucun contrat sur la période.</p><?php endif; ?>
+                </div>
+                <div class="cp-bloc"><h4>Par état du règlement</h4>
+                    <ul class="cp-liste"><?php echo $barres($prodPer['etat'], $prodPer['retro'], '#7fa8e6'); ?></ul>
+                </div>
+                <?php if ($payeurs): ?>
+                <div class="cp-bloc"><h4>Encaissements reçus (période)</h4>
+                    <ul class="cp-liste"><?php echo $barres(array_slice($payeurs, 0, 5, true), $per['enc'], '#1baf7a'); ?></ul>
+                </div>
+                <?php endif; ?>
+                <a class="cp-lien" href="?vue=production&amp;annee=<?php echo $annee; ?>">Production mois par mois → Production</a> ·
+                <a class="cp-lien" href="?vue=bordereau&amp;date_deb=<?php echo h($date_deb); ?>&amp;date_fin=<?php echo h($date_fin); ?>">Contrat par contrat → Bordereau</a>
+            </section>
+        </div>
+
+        <div class="cp-bas">
+            <section class="cp-carte">
+                <h3>Compte de résultat <?php echo $annee; ?>, mois par mois</h3>
+                <p class="cp-sous">Barres : produits et charges · courbe : résultat cumulé depuis janvier</p>
+                <div class="cp-graph"><canvas id="cpGraph" role="img" aria-label="Produits, charges et résultat cumulé par mois"></canvas></div>
+                <div style="overflow:auto;margin-top:8px">
+                <table data-m="cartes" data-titre="1" data-fort="4">
+                    <thead><tr><th>Mois</th><th class="num">Produits</th><th class="num">Charges</th><th class="num">Résultat</th><th class="num">Cumul</th><th class="num">Contrats</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($cr as $m => $v): ?>
+                        <tr><td><?php echo $moisLbl[$m - 1]; ?></td><td class="num"><?php echo euros($v['retro']); ?></td><td class="num"><?php echo $qontoOk ? euros($v['dep']) : '—'; ?></td>
+                            <td class="num <?php echo $v['res'] < 0 ? 'neg' : 'pos'; ?>"><?php echo $qontoOk ? euros($v['res']) : '—'; ?></td>
+                            <td class="num"><?php echo $qontoOk ? euros($v['cumul']) : '—'; ?></td><td class="num"><?php echo $v['nbc']; ?></td></tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                    <tfoot><tr style="font-weight:650;background:#f7f9fd"><td>Total</td><td class="num"><?php echo euros($totCr['retro']); ?></td><td class="num"><?php echo $qontoOk ? euros($totCr['dep']) : '—'; ?></td>
+                        <td class="num <?php echo $totCr['retro'] - $totCr['dep'] < 0 ? 'neg' : 'pos'; ?>"><?php echo $qontoOk ? euros($totCr['retro'] - $totCr['dep']) : '—'; ?></td><td></td><td class="num"><?php echo $totCr['nbc']; ?></td></tr></tfoot>
+                </table>
+                </div>
+            </section>
+
+            <section class="cp-carte">
+                <h3>La rétro est-elle bien arrivée ?</h3>
+                <?php if (!$qontoOk): ?>
+                    <p class="cp-sous">Rapprochement disponible quand Qonto est connecté.</p>
+                <?php else: ?>
+                <p class="cp-sous">Rétro due de chaque mois face aux encaissements Qonto du mois où elle est payée
+                    (<?php echo $L === 0 ? 'le mois même' : $L . ' mois plus tard'; ?><?php echo ($dec && $dec['fiable']) ? ', délai mesuré sur ton historique' : ', délai supposé'; ?>)</p>
+                <div style="overflow:auto;margin-top:8px">
+                <table data-m="cartes" data-titre="1" data-fort="4">
+                    <thead><tr><th>Rétro de</th><th class="num">Due</th><th class="num">Encaissé</th><th class="num">Écart</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($rappro as $m => $v): $ec = $v['paye'] === null ? null : $v['paye'] - $v['du']; ?>
+                        <tr><td><?php echo $moisLbl[$m - 1]; ?> <span class="muted">→ <?php echo $v['mp'] <= 12 ? $moisLbl[$v['mp'] - 1] : $moisLbl[$v['mp'] - 13] . ' ' . ($annee + 1); ?></span></td>
+                            <td class="num"><?php echo euros($v['du']); ?></td>
+                            <td class="num"><?php echo $v['paye'] === null ? '<span class="muted">' . ($v['mp'] > 12 && $annee < $anCourant ? 'en ' . ($annee + 1) : 'à venir') . '</span>' : euros($v['paye']) . ($v['echu'] ? '' : ' <span class="muted">(en cours)</span>'); ?></td>
+                            <td class="num <?php echo $ec !== null && $v['echu'] && $ec < -1 ? 'neg' : ''; ?>"><?php echo $ec === null || !$v['echu'] ? '—' : ($ec >= 0 ? '+' : '') . euros($ec); ?></td></tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+                </div>
+                <p class="cp-detail">Les encaissements comptent tout ce qui arrive sur Qonto (hors virements entre tes comptes) : un écart peut venir d'une autre recette.
+                    <?php if ($dec): ?>Ajustement encaissements ≈ <?php echo number_format($dec['k'], 2, ',', ' '); ?> × rétro, R² = <?php echo $dec['r2'] === null ? '—' : number_format($dec['r2'], 2, ',', ' '); ?> sur <?php echo $dec['n']; ?> mois.<?php endif; ?></p>
+                <?php endif; ?>
+            </section>
+        </div>
+
+        <section class="cp-carte" style="margin-top:16px">
+            <h3>Pour le comptable</h3>
+            <p class="cp-sous">Fichiers CSV (séparateur « ; », ouverture directe dans Excel)</p>
+            <div class="cp-exports">
+                <?php if ($qontoOk): ?><a href="<?php echo h(lienCsv(array('journal' => 'charges'))); ?>">⬇ Charges de la période</a><?php endif; ?>
+                <a href="<?php echo h(lienCsv(array('journal' => 'produits'))); ?>">⬇ Produits de la période (contrat par contrat)</a>
+                <a href="<?php echo h(lienCsv(array('journal' => 'resultat'))); ?>">⬇ Compte de résultat <?php echo $annee; ?> par mois</a>
+            </div>
+            <p class="cp-detail" style="margin-top:10px">Vue de gestion : produits à la date de souscription, charges à la date de l'opération Qonto ; ce n'est pas une comptabilité d'engagement
+                (factures non payées, amortissements, TVA…) — à rapprocher de celle de ton expert-comptable.</p>
+        </section>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script>
+    (function () {
+        // Bascule Charges / Produits sur téléphone.
+        var t = document.querySelector('.cp-t');
+        Array.prototype.forEach.call(document.querySelectorAll('.cp-bascule button'), function (b) {
+            b.addEventListener('click', function () {
+                t.setAttribute('data-cote', b.getAttribute('data-cote'));
+                Array.prototype.forEach.call(document.querySelectorAll('.cp-bascule button'), function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
+            });
+        });
+        var eur = function (v) { return Math.round(v).toLocaleString('fr-FR') + ' €'; };
+        Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif'; Chart.defaults.color = '#898781'; Chart.defaults.locale = 'fr-FR';
+        var qonto = <?php echo $qontoOk ? 'true' : 'false'; ?>;
+        var ds = [{ label: 'Produits (rétro)', data: <?php echo json_encode($cProd); ?>, backgroundColor: '#2a78d6', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 18, order: 2 }];
+        if (qonto) {
+            ds.push({ label: 'Charges', data: <?php echo json_encode($cDep); ?>, backgroundColor: '#eb6834', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 18, order: 2 });
+            ds.push({ type: 'line', label: 'Résultat cumulé', data: <?php echo json_encode($cCum); ?>, borderColor: '#1baf7a', backgroundColor: '#1baf7a', borderWidth: 2.5,
+                      pointRadius: 2, tension: 0.25, yAxisID: 'y2', order: 1 });
+        }
+        new Chart(document.getElementById('cpGraph'), { type: 'bar', data: { labels: <?php echo json_encode($cLbl); ?>, datasets: ds },
+            options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 12 } },
+                    tooltip: { backgroundColor: '#fff', titleColor: '#52514e', bodyColor: '#0b0b0b', borderColor: 'rgba(11,11,11,.12)', borderWidth: 1, padding: 10,
+                               callbacks: { label: function (c) { return ' ' + c.dataset.label + ' : ' + eur(c.parsed.y); } } } },
+                scales: { x: { grid: { display: false }, border: { color: '#c3c2b7' } },
+                          y: { beginAtZero: true, border: { display: false }, grid: { color: '#e1e0d9' }, ticks: { callback: function (v) { return v >= 10000 ? Math.round(v / 1000) + ' k€' : v.toLocaleString('fr-FR') + ' €'; } } },
+                          y2: { display: qonto, position: 'right', grid: { display: false }, border: { display: false }, ticks: { callback: function (v) { return Math.round(v / 1000) + ' k€'; } } } } } });
+    })();
+    </script>
     </body></html>
     <?php
     exit;
