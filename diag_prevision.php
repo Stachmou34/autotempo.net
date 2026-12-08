@@ -181,7 +181,7 @@ else {
     $muD = array_fill(0, 12, 0.0); $CD = array_fill(0, 12, array_fill(0, 12, 0.0)); $tresor = null; $solde = null; $encMc = 0.0; $depMc = 0.0; $resP = null;
     $cfgQ = qontoConfig();
     if ($cfgQ === null) { echo "  Qonto : non configuré (" . qontoProbleme() . ") — dépenses non vérifiées\n"; }
-    else {
+    else { try {
         $org = qontoOrganisation($cfgQ, false); $solde = 0.0; foreach ($org['comptes'] as $c) { $solde += $c['solde']; }
         $txN = qontoTransactions($cfgQ, $org, $an . '-01-01', date('Y-m-d', $now), false); $txP = qontoTransactions($cfgQ, $org, ($an - 1) . '-01-01', ($an - 1) . '-12-31', false);
         $agN = qontoAgreger($txN, array(), $an, '0', '0'); $agP = qontoAgreger($txP, array(), $an - 1, '0', '0');
@@ -200,7 +200,10 @@ else {
         echo "  encaissements ≈ k × rétro décalée : " . ($dec ? 'L = ' . $dec['L'] . ' mois, k = ' . $f($dec['k'], 3) . ', R² = ' . ($dec['r2'] === null ? '—' : $f($dec['r2'], 2)) . ' sur ' . $dec['n'] . ' mois'
              . ($dec['fiable'] ? ' (retenu)' : ' (pas assez net : décalage d\'un mois supposé)') : 'pas assez d\'historique (décalage d\'un mois supposé)') . "\n";
         if (count(array_filter($depP, function ($v) { return $v > 0; })) === 12) { $resP = array_sum($ct['retroP']) - array_sum($depP); }
-    }
+    } catch (Exception $e) { // Qonto indisponible : on vérifie le reste sans les dépenses
+        echo "  Qonto : lecture impossible (" . $e->getMessage() . ") — dépenses et trésorerie non vérifiées\n";
+        $solde = null; $muD = array_fill(0, 12, 0.0); $CD = array_fill(0, 12, array_fill(0, 12, 0.0)); $resP = null;
+    } }
     $lR = array_map('array_sum', $CR); $lD = array_map('array_sum', $CD);
     $mu = array_sum($muR) - array_sum($muD); $sig = sqrt(array_sum($lR) + array_sum($lD));
     $is = function ($r) { return $r <= 0 ? 0 : 0.15 * min($r, 42500) + 0.25 * max(0, $r - 42500); };
@@ -236,6 +239,25 @@ else {
     }
     if ($bt) { printf("    écart moyen %s %% · %d mois sur %d dans la fourchette à 80 %%\n", $f($ea / count($bt) * 100, 1), $dans, count($bt)); }
 }
+
+// ── 6. Tableau de bord et bordereau : la liste des contrats du mois ──
+echo "\n6. Liste des contrats du mois (tableau de bord, bordereau) : page contre SQL\n";
+$dm = date('Y-m-01', $now); $fm = date('Y-m-t', $now);
+$lg = contratsLignes($pdo, $ids, $apMap, $dm, $fm);
+$sb = 0.0; $sr = 0.0; $gl = array(); foreach ($lg as $l) { $sb += $l['banque']; $sr += $l['rcdr'] + $l['hono']; $gl[$l['gid']] = 1; }
+$st = $pdo->prepare("SELECT COUNT(*) AS n, COUNT(DISTINCT g.id) AS c, SUM(CASE WHEN r.etat IN ('A', 'R') THEN 0 ELSE " . $n('r.note3') . " END) AS banque
+                     FROM jl_garantie g JOIN jl_reglement r ON r.id_garantie = g.id
+                     WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND DATE(g.date_demande) BETWEEN ? AND ?");
+$p = $ids; $p[] = $dm; $p[] = $fm; $st->execute($p); $x = $st->fetch();
+$verif('lignes (règlements) du mois', count($lg), (int) $x['n']);
+$verif('contrats distincts du mois', count($gl), (int) $x['c']);
+$bon = abs($sb - (float) $x['banque']) <= 0.02 + 0.0005 * $sb; $bon ? $ok++ : $ko++;
+printf("  %-50s page %10s €  SQL %10s €   %s\n", 'total réglé (banque)', $f($sb, 2), $f((float) $x['banque'], 2), $bon ? 'OK' : '<<< ÉCART');
+$rs = isset($parMoisSql[(int) date('n', $now)]) ? $parMoisSql[(int) date('n', $now)] : 0.0;
+$bon = abs($sr - $rs) <= 0.02 + 0.0005 * $sr; $bon ? $ok++ : $ko++;
+printf("  %-50s page %10s €  SQL %10s €   %s\n", 'rétro totale (à rétrocéder)', $f($sr, 2), $f($rs, 2), $bon ? 'OK' : '<<< ÉCART');
+$sel = contratsFiltrer($lg, 'P', '', 'dr_desc'); $nP = 0; foreach ($lg as $l) { if ($l['etat'] === 'P') { $nP++; } }
+$verif('filtre « Payé » de la liste', count($sel), $nP);
 
 printf("\n%d recoupements OK, %d écart(s) · calcul en %s s\n", $ok, $ko, $f(microtime(true) - $t0, 1));
 exit($ko ? 2 : 0);
