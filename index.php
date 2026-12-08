@@ -81,192 +81,14 @@ function jetonOk() {
     return isset($_POST['csrf']) && !empty($_SESSION['csrf']) && hash_equals($_SESSION['csrf'], $_POST['csrf']);
 }
 function entete($titre) {
+    $v = function ($f) { return (int) @filemtime(dirname(__FILE__) . '/' . $f); };
     echo '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
        . '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
-       . '<meta name="theme-color" content="#ffffff"><title>' . h($titre) . '</title>'
-       . '<style>' . css() . '</style><script>' . jsMobile() . '</script></head><body>';
-}
-/**
- * Comportements téléphone (≤ 700 px), sans dépendance :
- *  - tableaux marqués data-m="cartes" : chaque ligne devient une carte (libellés tirés de l'en-tête,
- *    colonnes data-titre / data-fort / data-cache / data-large, numéros à partir de 1) ;
- *  - bouton « Filtres » qui déplie le formulaire ; onglet « Plus » de la barre du bas qui se referme au toucher ailleurs.
- */
-function jsMobile() {
-    return <<<'JS'
-document.documentElement.className += ' js';
-document.addEventListener('DOMContentLoaded', function () {
-  var each = function (sel, fn, racine) { Array.prototype.forEach.call((racine || document).querySelectorAll(sel), fn); };
-  each('table[data-m]', function (t) {
-    if (t.getAttribute('data-m') !== 'cartes') { t.classList.add('t-serree'); return; }
-    t.classList.add('t-cartes');
-    if (t.getAttribute('data-col') === '3') { t.classList.add('t-c3'); }
-    var liste = function (n) { return (t.getAttribute('data-' + n) || '').split(',').filter(Boolean).map(Number); };
-    var titre = liste('titre'), fort = liste('fort'), cache = liste('cache'), large = liste('large'), libelles = [], i, r, col;
-    for (i = 0; i < t.rows.length; i++) {
-      r = t.rows[i];
-      if (Array.prototype.every.call(r.cells, function (c) { return c.tagName === 'TH'; })) {
-        r.classList.add('t-entete'); col = 1;
-        Array.prototype.forEach.call(r.cells, function (c) { libelles[col] = c.textContent.trim(); col += c.colSpan; });
-        break;
-      }
-    }
-    for (i = 0; i < t.rows.length; i++) {
-      r = t.rows[i];
-      if (r.classList.contains('t-entete')) { continue; }
-      if (r.cells.length === 1 && r.cells[0].colSpan > 1) { r.classList.add('t-groupe'); continue; }
-      var titres = []; col = 1;
-      Array.prototype.forEach.call(r.cells, function (c) {
-        if (c.colSpan > 1) { c.classList.add(col === 1 ? 'm-titre' : 'm-large'); }
-        else {
-          c.setAttribute('data-label', libelles[col] || '');
-          if (titre.indexOf(col) >= 0) { c.classList.add('m-titre'); titres.push(c); }
-          if (fort.indexOf(col) >= 0) { c.classList.add('m-fort'); }
-          if (cache.indexOf(col) >= 0) { c.classList.add('m-cache'); }
-          if (large.indexOf(col) >= 0) { c.classList.add('m-large'); }
-        }
-        col += c.colSpan;
-      });
-      if (r.querySelector(':scope > .m-fort') && (titres.length || r.cells[0].classList.contains('m-titre'))) { r.classList.add('avec-fort'); }
-      if (titres.length > 1) { // plusieurs colonnes de titre : un seul titre « a · b » sur téléphone
-        var d = document.createElement('td'); d.className = 'm-titre m-seul';
-        d.textContent = titres.map(function (x) { return x.textContent.trim(); }).filter(Boolean).join(' · ');
-        r.insertBefore(d, r.firstChild);
-        titres.forEach(function (x) { x.classList.remove('m-titre'); x.classList.add('m-cache'); });
-      }
-    }
-  });
-  each('.filtres-bloc', function (b) {
-    var btn = b.querySelector('.f-bouton'); if (!btn) { return; }
-    btn.addEventListener('click', function () { var o = b.classList.toggle('ouvert'); btn.setAttribute('aria-expanded', o ? 'true' : 'false'); });
-  });
-  var plus = document.querySelector('.navm-plus');
-  if (plus) { document.addEventListener('click', function (e) { if (plus.open && !plus.contains(e.target)) { plus.open = false; } }); }
-});
-JS;
-}
-function css() {
-    return 'body{font-family:system-ui,Arial,sans-serif;max-width:1720px;margin:0 auto;padding:0 16px 40px;line-height:1.5;color:#222;background:#f4f6fb}'
-      . 'h1{color:#1f5eff;margin-bottom:2px} h2{margin-top:24px;border-bottom:1px solid #e3e8f0;padding-bottom:6px}'
-      . 'code{background:#eef;padding:2px 6px;border-radius:4px} pre{background:#f6f8fc;border:1px solid #dde3ee;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}'
-      . '.ok{color:#1a7d49;font-weight:bold} .no{color:#c02b2b;font-weight:bold} .muted{color:#888}'
-      . '.nav{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px 26px;margin:12px 0 6px;border-bottom:2px solid #e3e8f0}'
-      . '.nav-espace{display:flex;flex-wrap:wrap;align-items:center}'
-      . '@media (min-width:1380px){.nav-espace + .nav-espace{border-left:1px solid #dfe4ee;padding-left:20px}}'
-      . '.nav-titre{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#98a1b0;padding:8px 8px 10px 0;white-space:nowrap}'
-      . '.nav-titre:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px;background:#2a78d6}'
-      . '.nav-gestion .nav-titre:before{background:#1a7d49} .nav-espace.actif .nav-titre{color:#52514e}'
-      . '.nav a{display:inline-block;padding:8px 14px;text-decoration:none;color:#555;font-weight:600;border-bottom:2px solid transparent;margin-bottom:-2px}'
-      . '.nav-production a.on{color:#1f5eff;border-bottom-color:#1f5eff} .nav-gestion a.on{color:#1a7d49;border-bottom-color:#1a7d49}'
-      . '.titre-m small{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2a78d6;margin-bottom:2px}'
-      . '.titre-m small.espace-gestion{color:#1a7d49}'
-      . 'table{border-collapse:collapse;width:100%;margin-top:10px;background:#fff;font-size:12px}'
-      . 'th,td{border:1px solid #e3e8f0;padding:5px 7px;text-align:left;white-space:nowrap}'
-      . 'th{background:#f7f9fd} .num{text-align:right} .ctr{text-align:center}'
-      . '.box{background:#fff;border:1px solid #dde3ee;border-radius:8px;padding:14px 18px;margin-top:20px}'
-      . '.stats{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}'
-      . '.stat{background:#fff;border:1px solid #e3e8f0;border-radius:8px;padding:12px 18px;min-width:150px}'
-      . '.stat b{display:block;font-size:22px;color:#1f5eff} .stat span{color:#666;font-size:13px}'
-      . '.stat.hl b{color:#1a7d49}'
-      . '.topbar{display:flex;justify-content:space-between;align-items:center;background:#fff;border-bottom:1px solid #e3e8f0;padding:12px 18px;margin:0 -16px 20px}'
-      . '.topbar .brand{font-weight:700;color:#1f5eff;font-size:18px} .topbar .right{font-size:14px;color:#555}'
-      . '.topbar a{color:#c02b2b;text-decoration:none;margin-left:14px}'
-      . '.filtres-bloc{margin:14px 0}'
-      . '.f-rapides{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}'
-      . '.f-puce{padding:6px 11px;border-radius:6px;text-decoration:none;font-size:13px;border:1px solid #ccd4e2;color:#1f5eff;background:#fff;white-space:nowrap}'
-      . '.f-puce.on{color:#fff;background:#1f5eff;border-color:#1f5eff} .f-bouton{display:none}'
-      . '.filtres{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-size:14px}'
-      . '.f-champ{display:inline-flex;align-items:center;gap:6px}'
-      . '.filtres select,.filtres button,.filtres input{font:inherit;padding:6px 10px;border:1px solid #ccd4e2;border-radius:6px}'
-      . '.filtres button{background:#1f5eff;color:#fff;border:0;cursor:pointer}'
-      . '.titre-m,.navm,td.m-seul,.txt-court{display:none}'
-      . '.legende{font-size:12px;color:#666;margin-top:8px} .legende span{display:inline-block;padding:2px 8px;border-radius:4px;margin-right:6px}'
-      . '.card{max-width:380px;margin:60px auto;background:#fff;border:1px solid #dde3ee;border-radius:10px;padding:28px;box-shadow:0 6px 24px rgba(20,30,60,.06)}'
-      . '.card h1{margin-top:0} .card label{display:block;margin-bottom:14px;font-weight:600}'
-      . '.card input{width:100%;padding:10px 12px;border:1px solid #ccd4e2;border-radius:6px;font:inherit;font-weight:400;box-sizing:border-box}'
-      . '.card button{width:100%;background:#1f5eff;color:#fff;border:0;padding:11px;border-radius:6px;font:inherit;font-weight:600;cursor:pointer}'
-      . '.alert{padding:10px 14px;border-radius:6px;margin-bottom:16px} .alert.err{background:#fde3e3;color:#a12}'
-      . 'form.cfg{background:#fff;border:1px solid #dde3ee;border-radius:8px;padding:20px;max-width:420px}'
-      . 'form.cfg label{display:block;margin-bottom:14px;font-weight:600} form.cfg input{width:100%;padding:9px 11px;border:1px solid #ccd4e2;border-radius:6px;font:inherit;font-weight:400;box-sizing:border-box}'
-      . 'form.cfg button{background:#1f5eff;color:#fff;border:0;padding:10px 18px;border-radius:6px;font:inherit;cursor:pointer}'
-      . '.soc-mobile{display:none}'
-      . '@media (max-width:700px){.soc-large{display:none}.soc-mobile{display:block;margin:8px 0;color:#888;font-size:14px}'
-      . '.soc-mobile summary{cursor:pointer;font-weight:600}.soc-mobile p{margin:6px 0 0;font-size:13px;line-height:1.6}}'
-      . 'a{color:#1f5eff} .tools{font-size:13px;color:#888;margin-top:30px}'
-      . cssMobile();
-}
-/** Version téléphone (≤ 700 px) : barre d'onglets en bas, filtres repliés, tableaux en cartes, chiffres en grille. */
-function cssMobile() {
-    return '@media (max-width:700px){'
-      // Page et en-tête
-      . 'body{padding:0 12px calc(84px + env(safe-area-inset-bottom));font-size:15px}'
-      . '.topbar{margin:0 -12px 0;padding:10px 12px;position:sticky;top:0;z-index:30}'
-      . '.topbar .brand{font-size:16px} .topbar .u-nom{display:none} .topbar a{margin-left:0;font-size:14px}'
-      . '.titre-app,.nav{display:none}'
-      . '.titre-m{display:block;font-size:24px;font-weight:700;letter-spacing:-.02em;margin:14px 0 2px;color:#0b0b0b}'
-      . 'h2{font-size:19px;margin-top:20px}'
-      . 'pre,code{overflow-wrap:anywhere;word-break:break-word} .box{padding:12px 14px}'
-      // Barre d'onglets du bas
-      . '.navm{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:40;background:rgba(255,255,255,.97);border-top:1px solid #e3e8f0;'
-      . 'padding:4px 4px env(safe-area-inset-bottom);box-shadow:0 -4px 16px rgba(16,24,40,.06);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}'
-      . '.navm > a,.navm-plus > summary{flex:1 1 0;display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 2px 6px;'
-      . 'font-size:11px;font-weight:600;color:#6b7280;text-decoration:none;border-radius:10px;list-style:none;cursor:pointer;min-width:0}'
-      . '.navm-plus{flex:1 1 0;display:flex;min-width:0} .navm-plus > summary::-webkit-details-marker{display:none}'
-      . '.navm span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-      . '.navm svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}'
-      . '.navm .on,.navm-plus.on > summary,.navm-plus[open] > summary{color:#1f5eff}'
-      . '.navm a.g.on,.navm-plus.on.g > summary{color:#1a7d49}'
-      . '.navm-sep{flex:0 0 1px;background:#e3e8f0;margin:8px 2px}'
-      . '.navm-feuille{max-height:calc(100vh - 110px);overflow-y:auto}'
-      . '.navm-titre{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2a78d6;padding:10px 14px 4px}'
-      . '.navm-gestion .navm-titre{color:#1a7d49} .navm-groupe + .navm-groupe{border-top:1px solid #eef0f4;margin-top:4px}'
-      . '.navm-feuille .navm-gestion a.on{background:#eaf6ef;color:#1a7d49}'
-      . '.navm-feuille{position:fixed;left:10px;right:10px;bottom:calc(72px + env(safe-area-inset-bottom));background:#fff;border:1px solid #e3e8f0;'
-      . 'border-radius:16px;box-shadow:0 12px 32px rgba(16,24,40,.18);padding:6px}'
-      . '.navm-feuille a{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;color:#222;text-decoration:none;font-size:16px;font-weight:600}'
-      . '.navm-feuille a.on{background:#eef3ff;color:#1f5eff} .navm-feuille svg{width:22px;height:22px}'
-      // Filtres : raccourcis en ligne, le reste derrière « Filtres »
-      . '.filtres-bloc{margin:10px 0 14px}'
-      . '.f-rapides{flex-wrap:nowrap;overflow-x:auto;margin:0 -12px 8px;padding:0 12px;scrollbar-width:none}'
-      . '.f-rapides::-webkit-scrollbar{display:none} .f-puce{padding:8px 13px;font-size:14px;border-radius:999px}'
-      . '.f-bouton{display:flex;align-items:center;gap:6px;width:100%;background:#fff;border:1px solid #dde3ee;border-radius:10px;padding:11px 12px;'
-      . 'font:inherit;font-size:15px;font-weight:600;color:#222;text-align:left;cursor:pointer}'
-      . 'html:not(.js) .f-bouton{display:none}'
-      . '.f-bouton span{flex:1;min-width:0;font-weight:400;color:#666;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-      . '.f-bouton:after{content:"\\25BE";color:#888} .ouvert .f-bouton:after{content:"\\25B4"}'
-      . '.js .filtres-bloc:not(.ouvert) .filtres{display:none} .ouvert .f-bouton{border-radius:10px 10px 0 0}'
-      . '.filtres{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;background:#fff;border:1px solid #dde3ee;border-radius:10px;padding:12px}'
-      . '.js .filtres{border-top:0;border-radius:0 0 10px 10px}'
-      . '.f-champ{display:flex;flex-direction:column;align-items:stretch;gap:4px;font-size:12px;color:#666;min-width:0}'
-      . '.f-champ select,.f-champ input{width:100%;box-sizing:border-box;font-size:16px;padding:9px 10px;color:#222;background:#fff}'
-      . '.f-plein,.filtres button[type=submit]{grid-column:1/-1} .filtres button[type=submit]{padding:12px;font-size:16px;font-weight:600;border-radius:8px}'
-      // Chiffres clés en grille de 2
-      . '.stats{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:14px 0}'
-      . '.stat{min-width:0;padding:10px 12px;border-radius:12px} .stat b{font-size:19px;overflow-wrap:anywhere} .stat span{font-size:12px}'
-      // Tableaux serrés (peu de colonnes)
-      . 'table.t-serree{font-size:12px} table.t-serree th,table.t-serree td{white-space:normal;padding:5px 5px} table.t-serree .num{white-space:nowrap}'
-      // Tableaux en cartes
-      . 'table.t-cartes{display:block;background:none;border:0;font-size:14px;margin-top:6px}'
-      . 'table.t-cartes > thead,table.t-cartes > tbody,table.t-cartes > tfoot{display:block}'
-      . 'table.t-cartes > * > tr.t-entete{display:none}'
-      . 'table.t-cartes > * > tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:14px;row-gap:6px;'
-      . 'border:1px solid #e3e8f0;border-radius:14px;padding:12px 14px;margin:0 0 10px;box-shadow:0 1px 2px rgba(16,24,40,.04)}'
-      . 'table.t-cartes > * > tr:not([style*=background]){background:#fff}'
-      . 'table.t-cartes > * > tr > td,table.t-cartes > * > tr > th{display:block;border:0;padding:0;white-space:normal;text-align:left;min-width:0;overflow-wrap:anywhere;max-width:none!important;font-size:14px}'
-      . 'table.t-cartes > * > tr > td[data-label]:before{content:attr(data-label);display:block;font-size:11px;font-weight:500;color:#898781;margin-bottom:1px}'
-      . 'table.t-cartes > * > tr > td:empty,table.t-cartes > * > tr > .m-cache{display:none}'
-      . 'table.t-cartes > * > tr > .m-titre{grid-column:1/-1;order:-1;font-size:16px;font-weight:650;color:#0b0b0b}'
-      . 'table.t-cartes > * > tr > td.m-titre:before{display:none}'
-      . 'table.t-cartes > * > tr.avec-fort > .m-titre{grid-column:1/-2}'
-      . 'table.t-cartes > * > tr.avec-fort > .m-fort{order:-1;text-align:right;align-self:start}'
-      . 'table.t-c3 > * > tr{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:10px}'
-      . '.txt-long{display:none} .txt-court{display:inline}'
-      . 'table.t-cartes > * > tr > .m-large{grid-column:1/-1} table.t-cartes > * > tr > td[colspan]{overflow-x:auto}'
-      . 'table.t-cartes > * > tr > .m-fort{font-weight:700;color:#1f5eff;font-size:16px}'
-      . 'table.t-cartes > * > tr.t-groupe{display:block;border-radius:14px 14px 4px 4px;margin-top:16px}'
-      . 'table.t-cartes > * > tr.t-groupe > td{display:block;padding:0!important;line-height:1.6}'
-      . 'table.t-cartes > tfoot > tr{background:#eef4ff}'
-      . '}';
+       . '<meta name="theme-color" content="#f4f5f7"><title>' . h($titre) . '</title>'
+       // classes posées avant l'affichage : JavaScript actif, barre latérale repliée (choix mémorisé)
+       . '<script>document.documentElement.className+=" js";try{if(localStorage.getItem("mcj_side")==="1"){document.documentElement.className+=" side-reduite"}}catch(e){}</script>'
+       . '<link rel="stylesheet" href="app.css?v=' . $v('app.css') . '">'
+       . '<script src="app.js?v=' . $v('app.js') . '" defer></script></head><body>';
 }
 
 // ── Deconnexion ───────────────────────────────────────────────────
@@ -341,9 +163,7 @@ if (!$connecte) {
 // ================================================================
 //  ZONE PROTEGEE
 // ================================================================
-entete('MCJ-Courtage — Bordereau ' . $LABEL);
-echo '<div class="topbar"><span class="brand">MCJ-Courtage</span>'
-   . '<span class="right"><span class="u-nom">👤 ' . h($_SESSION['user']) . ' </span><a href="?logout=1">Déconnexion</a></span></div>';
+entete('MCJ-Courtage');
 
 // Config base
 $messageEcriture = '';
@@ -372,26 +192,24 @@ if ($cfg !== null) {
     } catch (Exception $e) { $erreur = $e->getMessage(); }
 }
 
-echo '<h1 class="titre-app">Bordereau rétrocession — <span style="color:#1f5eff">' . h($LABEL) . '</span></h1>'
-   . '<p class="muted titre-app">Source JLASSURE</p>';
-
 if ($cfg === null) {
+    echo '<div class="page-simple"><h2>Configuration de la base JLASSURE</h2>';
     if ($messageEcriture) { echo '<div class="alert err">' . h($messageEcriture) . '</div>'; }
-    echo '<h2>Configuration de la base JLASSURE</h2>'
-       . '<form class="cfg" method="post"><input type="hidden" name="csrf" value="' . h(jeton()) . '">'
+    echo '<form class="cfg" method="post"><input type="hidden" name="csrf" value="' . h(jeton()) . '">'
        . '<label>Serveur<input type="text" name="host" value="localhost" required></label>'
        . '<label>Nom de la base<input type="text" name="base" required></label>'
        . '<label>Utilisateur MySQL<input type="text" name="user" required></label>'
        . '<label>Mot de passe MySQL<input type="password" name="pass"></label>'
-       . '<button type="submit" name="enregistrer_config" value="1">Enregistrer</button></form></body></html>';
+       . '<button type="submit" name="enregistrer_config" value="1">Enregistrer</button></form></div></body></html>';
     exit;
 }
-if ($erreur !== '') { echo '<p class="no">✗ Connexion impossible</p><pre>' . h($erreur) . '</pre></body></html>'; exit; }
+if ($erreur !== '') { echo '<div class="page-simple"><div class="box"><p class="no">✗ Connexion impossible</p><pre>' . h($erreur) . '</pre></div></div></body></html>'; exit; }
 
 // Explorateur (?t=)
 if (isset($_GET['t']) && $_GET['t'] !== '') {
     $sel = $_GET['t']; $tables = array();
     foreach ($pdo->query('SHOW TABLES') as $r) { $v = array_values($r); $tables[] = $v[0]; }
+    echo '<div class="page-simple">';
     if (in_array($sel, $tables, true)) {
         $safe = str_replace('`', '', $sel);
         echo '<p><a href="?">← Retour</a></p><h2>' . h($sel) . '</h2><table><tr><th>Colonne</th><th>Type</th><th>Clé</th></tr>';
@@ -400,7 +218,7 @@ if (isset($_GET['t']) && $_GET['t'] !== '') {
         }
         echo '</table>';
     }
-    echo '</body></html>'; exit;
+    echo '</div></body></html>'; exit;
 }
 
 // ── Apporteur(s) REYNARD + marque blanche ─────────────────────────
@@ -409,7 +227,7 @@ $stmt = $pdo->prepare("SELECT id, nom, prenom, societe, commentaire, proprietair
 $stmt->execute(array(':q' => '%' . $APPORTEUR . '%'));
 $apporteurs = $stmt->fetchAll();
 if (!$apporteurs) {
-    echo '<p class="no">Aucun apporteur « ' . h($APPORTEUR) . ' » dans jl_app.</p></body></html>'; exit;
+    echo '<div class="page-simple"><p class="no">Aucun apporteur « ' . h($APPORTEUR) . ' » dans jl_app.</p></div></body></html>'; exit;
 }
 $ids = array(); $apMap = array(); $societes = array();
 foreach ($apporteurs as $a) {
@@ -422,69 +240,116 @@ foreach ($apporteurs as $a) {
     );
     if (!in_array($soc, $societes, true)) { $societes[] = $soc; }
 }
-// Sociétés : liste complète sur ordinateur ; sur téléphone, repliée en « Sociétés (N) » (un appui la déplie).
-$listeSoc = h(implode(' · ', $societes));
-if (count($societes) <= 1) {
-    echo '<p class="muted">Société : <strong>' . $listeSoc . '</strong></p>';
-} else {
-    echo '<p class="muted soc-large">Sociétés : <strong>' . $listeSoc . '</strong></p>'
-       . '<details class="soc-mobile"><summary>Sociétés (' . count($societes) . ')</summary><p class="muted">' . $listeSoc . '</p></details>';
+
+// ── Page, période et société : communes à toutes les pages, mémorisées dans la session ──
+$vues = array('tableau', 'bordereau', 'production', 'activite', 'previsionnel', 'compta', 'concurrence', 'depenses', 'devis', 'renouvellements');
+$vue = (isset($_GET['vue']) && in_array($_GET['vue'], $vues, true)) ? $_GET['vue'] : 'tableau';
+$aujourdhuiIso = date('Y-m-d');
+$periodes = array(
+    'jour'    => array('Aujourd\'hui', $aujourdhuiIso, $aujourdhuiIso),
+    'hier'    => array('Hier', date('Y-m-d', strtotime('-1 day')), date('Y-m-d', strtotime('-1 day'))),
+    'semaine' => array('Semaine', date('Y-m-d', strtotime('monday this week')), $aujourdhuiIso),
+    'mois'    => array('Mois', date('Y-m-01'), date('Y-m-t')),
+    'annee'   => array('Année', date('Y-01-01'), date('Y-12-31')),
+);
+if (isset($_GET['per']) && isset($periodes[$_GET['per']])) {
+    $_SESSION['per'] = $_GET['per'];
+} elseif (isset($_GET['date_deb']) || isset($_GET['date_fin'])) { // période personnalisée (et anciens liens)
+    $d1 = validDate(isset($_GET['date_deb']) ? $_GET['date_deb'] : '', isset($_SESSION['per_deb']) ? $_SESSION['per_deb'] : date('Y-m-01'));
+    $d2 = validDate(isset($_GET['date_fin']) ? $_GET['date_fin'] : '', isset($_SESSION['per_fin']) ? $_SESSION['per_fin'] : date('Y-m-t'));
+    if ($d2 < $d1) { $t = $d1; $d1 = $d2; $d2 = $t; }
+    $_SESSION['per'] = 'perso'; $_SESSION['per_deb'] = $d1; $_SESSION['per_fin'] = $d2;
 }
-
-// Vue courante (BI)
-$vue = isset($_GET['vue']) ? $_GET['vue'] : 'bordereau';
-if (!in_array($vue, array('bordereau', 'production', 'activite', 'previsionnel', 'compta', 'concurrence', 'depenses', 'devis', 'renouvellements'), true)) { $vue = 'bordereau'; }
-$annee = (isset($_GET['annee']) && preg_match('/^\d{4}$/', $_GET['annee'])) ? (int) $_GET['annee'] : (int) date('Y');
-$moisSel = (isset($_GET['mois']) && preg_match('/^(1[0-2]|[1-9])$/', $_GET['mois'])) ? (int) $_GET['mois'] : (int) date('n');
-
-// Filtres : etat, tri, periode, societe
+$per = isset($_SESSION['per']) ? $_SESSION['per'] : 'mois';
+if ($per === 'perso' && !empty($_SESSION['per_deb'])) { $date_deb = $_SESSION['per_deb']; $date_fin = $_SESSION['per_fin']; }
+else { if (!isset($periodes[$per])) { $per = 'mois'; } $date_deb = $periodes[$per][1]; $date_fin = $periodes[$per][2]; }
+if (isset($_GET['soc'])) { $_SESSION['soc'] = ($_GET['soc'] === 'TOUTES' || in_array($_GET['soc'], $societes, true)) ? $_GET['soc'] : 'TOUTES'; }
+$soc_filtre = (isset($_SESSION['soc']) && in_array($_SESSION['soc'], $societes, true)) ? $_SESSION['soc'] : 'TOUTES';
+// Pages à l'année (Production, Concurrence, Dépenses, Compta) : l'année et le mois de la fin de période, sans dépasser aujourd'hui.
+$finRef = min($date_fin, $aujourdhuiIso);
+$annee = (isset($_GET['annee']) && preg_match('/^\d{4}$/', $_GET['annee'])) ? (int) $_GET['annee'] : (int) substr($finRef, 0, 4);
+$moisSel = (isset($_GET['mois']) && preg_match('/^(1[0-2]|[1-9])$/', $_GET['mois'])) ? (int) $_GET['mois'] : (int) substr($finRef, 5, 2);
 $etatLabels = array('P' => 'Payé', 'C' => 'En cours', 'N' => 'Non réglé', 'R' => 'Remboursé', 'A' => 'Annulé');
-$etat_filtre = isset($_GET['etat_filtre']) ? $_GET['etat_filtre'] : 'TOUS';
-$tri = isset($_GET['tri']) ? $_GET['tri'] : 'date_desc';
-$soc_filtre = isset($_GET['soc']) ? $_GET['soc'] : 'TOUTES';
-// Par défaut : période du mois en cours (1er → dernier jour du mois)
-$date_deb = validDate(isset($_GET['date_deb']) ? $_GET['date_deb'] : '', date('Y-m-01'));
-$date_fin = validDate(isset($_GET['date_fin']) ? $_GET['date_fin'] : '', date('Y-m-t'));
-
+$etat_filtre = 'TOUS'; $tri = 'date_desc';
 // Restreindre aux apporteurs de la société choisie
 $idsUsed = $ids;
 if ($soc_filtre !== 'TOUTES') {
     $idsUsed = array();
-    foreach ($apMap as $aid => $info) {
-        if ($info['societe'] === $soc_filtre) { $idsUsed[] = $aid; }
-    }
+    foreach ($apMap as $aid => $info) { if ($info['societe'] === $soc_filtre) { $idsUsed[] = $aid; } }
 }
 
-// Navigation entre tableaux de bord (BI) : onglets en haut sur ordinateur, barre en bas sur téléphone.
+// ── Barre latérale, barre du haut et barre du bas (téléphone) ──
 $onglets = array(
-    'bordereau'       => array('Bordereau rétrocession', 'Bordereau', '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>'),
-    'production'      => array('Production', 'Production', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
+    'tableau'         => array('Tableau de bord', 'Accueil', '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>'),
     'activite'        => array('Activité', 'Activité', '<path d="M3 12h4l3-8 4 16 3-8h4"/>'),
-    'previsionnel'    => array('Prévisionnel', 'Prévisions', '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
-    'compta'          => array('Compta', 'Compta', '<path d="M4 4h16v16H4z"/><path d="M12 4v16M4 9h16M7 13.5h2M15 13.5h2M7 17h2M15 17h2"/>'),
-    'concurrence'     => array('Concurrence', 'Concurr.', '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>'),
+    'production'      => array('Production', 'Production', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
     'devis'           => array('Devis', 'Devis', '<path d="M9 5H6v16h12V5h-3"/><path d="M9 3h6v4H9zM9 12h6M9 16h4"/>'),
     'renouvellements' => array('Renouvellements', 'Renouv.', '<path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M4 13a8 8 0 0 0 14.5 4.5L21 15"/><path d="M3 4v5h5M21 20v-5h-5"/>'),
+    'concurrence'     => array('Concurrence', 'Concurr.', '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>'),
+    'bordereau'       => array('Bordereau', 'Bordereau', '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>'),
+    'compta'          => array('Compta', 'Compta', '<path d="M4 4h16v16H4z"/><path d="M12 4v16M4 9h16M7 13.5h2M15 13.5h2M7 17h2M15 17h2"/>'),
     'depenses'        => array('Dépenses', 'Dépenses', '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>'),
+    'previsionnel'    => array('Prévisionnel', 'Prévisions', '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
 );
-// Deux espaces séparés : PRODUCTION (l'activité commerciale) et GESTION (l'argent : rétro due, compta, dépenses, prévisions).
 $espaces = array(
-    'production' => array('Production', array('activite', 'production', 'devis', 'renouvellements', 'concurrence')),
+    'production' => array('Production', array('tableau', 'activite', 'production', 'devis', 'renouvellements', 'concurrence')),
     'gestion'    => array('Gestion', array('bordereau', 'compta', 'depenses', 'previsionnel')),
 );
 $espaceVue = in_array($vue, $espaces['production'][1], true) ? 'production' : 'gestion';
-$principaux = array('activite', 'production', 'bordereau', 'compta'); // barre du bas sur téléphone : 2 + 2, le reste dans « Menu »
-$icone = function ($k) use ($onglets) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' . $onglets[$k][2] . '</svg>'; };
-echo '<nav class="nav" aria-label="Onglets">';
+$icone = function ($k) use ($onglets) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' . $onglets[$k][2] . '</svg>'; };
+$pagesToutesSocietes = array('concurrence', 'depenses', 'compta', 'previsionnel'); // portent sur toute l'activité
+$sansPeriode = ($vue === 'previsionnel');
+$qVue = array('vue' => $vue); if ($vue === 'renouvellements' && isset($_GET['sous'])) { $qVue['sous'] = $_GET['sous']; }
+$lien = function ($extra) use ($qVue) { return '?' . http_build_query(array_merge($qVue, $extra)); };
+$fmtCourt = function ($d) { return date('d/m', strtotime($d)) . (substr($d, 0, 4) !== date('Y') ? '/' . substr($d, 2, 2) : ''); };
+$libPeriode = $per === 'perso' ? $fmtCourt($date_deb) . ' → ' . $fmtCourt($date_fin) : $periodes[$per][0];
+
+echo '<div class="app"><aside class="side" aria-label="Navigation">'
+   . '<div class="side-tete"><a class="logo" href="?vue=tableau"><span class="logo-m">M</span><span class="logo-txt">MCJ Courtage</span></a></div><nav class="side-nav">';
 foreach ($espaces as $e => $es) {
-    echo '<div class="nav-espace nav-' . $e . ($espaceVue === $e ? ' actif' : '') . '" role="group" aria-label="' . $es[0] . '"><span class="nav-titre">' . $es[0] . '</span>';
-    foreach ($es[1] as $k) { echo '<a href="?vue=' . $k . '"' . ($vue === $k ? ' class="on" aria-current="page"' : '') . '>' . h($onglets[$k][0]) . '</a>'; }
+    echo '<div class="side-groupe g-' . $e . '"><div class="side-titre"><span>' . $es[0] . '</span></div>';
+    foreach ($es[1] as $k) {
+        echo '<a href="?vue=' . $k . '" title="' . h($onglets[$k][0]) . '"' . ($vue === $k ? ' class="on" aria-current="page"' : '') . '>' . $icone($k) . '<span class="side-txt">' . h($onglets[$k][0]) . '</span></a>';
+    }
     echo '</div>';
 }
-echo '</nav>';
+echo '</nav><div class="side-pied">'
+   . '<span class="u" title="Connecté"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span class="side-txt">' . h($_SESSION['user']) . '</span></span>'
+   . '<a href="?logout=1" title="Déconnexion"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11"/></svg><span class="side-txt">Déconnexion</span></a>'
+   . '<button type="button" class="side-bascule" aria-expanded="true" title="Réduire / déplier le menu"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span class="side-txt">Réduire le menu</span></button>'
+   . '</div></aside><div class="principal">';
+
+// Barre du haut : titre de la page, période commune, société.
+echo '<header class="barre"><div class="barre-titre"><small class="esp-' . $espaceVue . '">' . $espaces[$espaceVue][0] . '</small><h1>' . h($onglets[$vue][0]) . '</h1></div>';
+echo '<button type="button" class="barre-per" aria-expanded="false" aria-label="Période et société">'
+   . ($sansPeriode ? 'Année ' . date('Y') : h($libPeriode)) . ($soc_filtre !== 'TOUTES' && !in_array($vue, $pagesToutesSocietes, true) ? ' · ' . h($soc_filtre) : '')
+   . '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>';
+echo '<div class="barre-outils">';
+if ($sansPeriode) {
+    echo '<span class="muted" style="font-size:14px">Année ' . date('Y') . ' complète</span>';
+} else {
+    echo '<div class="per" role="group" aria-label="Période">';
+    foreach ($periodes as $k => $p) { echo '<a href="' . h($lien(array('per' => $k))) . '"' . ($per === $k ? ' class="on" aria-current="true"' : '') . '>' . h($p[0]) . '</a>'; }
+    echo '<details class="per-perso' . ($per === 'perso' ? ' on' : '') . '"><summary title="Période personnalisée">' . ($per === 'perso' ? h($libPeriode) : 'Dates…') . '</summary>'
+       . '<form class="pop" method="get">';
+    foreach ($qVue as $k => $v) { echo '<input type="hidden" name="' . h($k) . '" value="' . h($v) . '">'; }
+    echo '<label>Du<input type="date" name="date_deb" value="' . h($date_deb) . '" required></label>'
+       . '<label>Au<input type="date" name="date_fin" value="' . h($date_fin) . '" required></label>'
+       . '<button type="submit" class="btn">Appliquer</button></form></details></div>';
+}
+$socOff = in_array($vue, $pagesToutesSocietes, true);
+echo '<form class="soc" method="get">';
+foreach ($qVue as $k => $v) { echo '<input type="hidden" name="' . h($k) . '" value="' . h($v) . '">'; }
+echo '<select name="soc" aria-label="Société" onchange="this.form.submit()"' . ($socOff ? ' disabled title="Cette page porte sur toutes les sociétés"' : '') . '>'
+   . '<option value="TOUTES"' . ($soc_filtre === 'TOUTES' || $socOff ? ' selected' : '') . '>Toutes les sociétés</option>';
+foreach ($societes as $s) { echo '<option value="' . h($s) . '"' . (!$socOff && $soc_filtre === $s ? ' selected' : '') . '>' . h($s) . '</option>'; }
+echo '</select><noscript><button type="submit" class="btn btn-sec">OK</button></noscript></form></div></header>';
+
+// Barre du bas (téléphone) : 2 pages de Production | 2 de Gestion + « Menu » avec tout.
+$principaux = array('tableau', 'activite', 'bordereau', 'compta');
 echo '<nav class="navm" aria-label="Onglets">';
 foreach ($principaux as $i => $k) {
-    if ($i === 2) { echo '<span class="navm-sep" aria-hidden="true"></span>'; } // séparation Production | Gestion
+    if ($i === 2) { echo '<span class="navm-sep" aria-hidden="true"></span>'; }
     $g = in_array($k, $espaces['gestion'][1], true) ? 'g' : 'p';
     echo '<a href="?vue=' . $k . '" class="' . $g . ($vue === $k ? ' on" aria-current="page' : '') . '">' . $icone($k) . '<span>' . h($onglets[$k][1]) . '</span></a>';
 }
@@ -497,102 +362,8 @@ foreach ($espaces as $e => $es) {
     foreach ($es[1] as $k) { echo '<a href="?vue=' . $k . '"' . ($vue === $k ? ' class="on"' : '') . '>' . $icone($k) . h($onglets[$k][0]) . '</a>'; }
     echo '</div>';
 }
-echo '</div></details></nav>';
-// Titre de la page sur téléphone (Activité et Prévisionnel ont déjà le leur).
-if ($vue !== 'activite' && $vue !== 'previsionnel') {
-    echo '<div class="titre-m"><small class="espace-' . $espaceVue . '">' . $espaces[$espaceVue][0] . '</small>' . h($onglets[$vue][0]) . '</div>';
-}
-
-// Formulaire de filtres commun (période + société), + état/tri pour le bordereau.
-// Sur téléphone : raccourcis de période toujours visibles, le reste replié derrière le bouton « Filtres ».
-$labelPeriode = ($vue === 'renouvellements') ? 'Échéance du' : 'Période du';
-$moisNoms = array('Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre');
-$avecAnnee = ($vue === 'production' || $vue === 'concurrence' || $vue === 'depenses' || $vue === 'compta');
-$avecPeriode = ($vue !== 'production');
-$avecSoc = ($vue !== 'concurrence' && $vue !== 'depenses' && $vue !== 'compta');
-$resume = array();
-if ($avecAnnee) { $resume[] = $annee; }
-if ($vue === 'production') { $resume[] = $moisNoms[$moisSel - 1]; }
-if ($avecPeriode) { $resume[] = date('d/m', strtotime($date_deb)) . ' → ' . date('d/m', strtotime($date_fin)); }
-if ($avecSoc) { $resume[] = $soc_filtre === 'TOUTES' ? 'toutes sociétés' : $soc_filtre; }
-if ($vue === 'bordereau' && $etat_filtre !== 'TOUS') { $resume[] = 'état ' . $etat_filtre; }
+echo '</div></details></nav><main class="contenu">';
 ?>
-<?php if ($vue !== 'previsionnel'): // le prévisionnel a ses propres réglages ?>
-<div class="filtres-bloc">
-    <?php if ($avecPeriode):
-        $baseQ = $_GET; unset($baseQ['export']);
-        $mkRange = function ($deb, $fin) use ($baseQ) { $q = $baseQ; $q['date_deb'] = $deb; $q['date_fin'] = $fin; return '?' . http_build_query($q); };
-        $today = date('Y-m-d');
-        $hier = date('Y-m-d', strtotime('-1 day'));
-        $lundi = date('Y-m-d', strtotime('monday this week'));
-        $moisDeb = date('Y-m-01'); $moisFin = date('Y-m-t');
-        // Quel raccourci correspond à la période courante ?
-        $actif = '';
-        if ($date_deb === $today && $date_fin === $today) { $actif = 'auj'; }
-        elseif ($date_deb === $hier && $date_fin === $hier) { $actif = 'hier'; }
-        elseif ($date_deb === $lundi && $date_fin === $today) { $actif = 'sem'; }
-        elseif ($date_deb === $moisDeb && $date_fin === $moisFin) { $actif = 'mois'; }
-        $raccourcis = array('auj' => array($today, $today, '📅 Aujourd\'hui', '📅 Aujourd\'hui'), 'hier' => array($hier, $hier, 'Hier', 'Hier'),
-                            'sem' => array($lundi, $today, 'Cette semaine', 'Semaine'), 'mois' => array($moisDeb, $moisFin, 'Ce mois-ci', 'Mois'));
-    ?>
-    <div class="f-rapides" role="group" aria-label="Période rapide">
-        <?php foreach ($raccourcis as $k => $rc): ?>
-        <a class="f-puce<?php echo $actif === $k ? ' on' : ''; ?>" href="<?php echo h($mkRange($rc[0], $rc[1])); ?>"<?php echo $actif === $k ? ' aria-current="true"' : ''; ?>><span class="txt-long"><?php echo h($rc[2]); ?></span><span class="txt-court"><?php echo h($rc[3]); ?></span></a>
-        <?php endforeach; ?>
-    </div>
-    <?php endif; ?>
-    <button type="button" class="f-bouton" aria-expanded="false" aria-controls="filtresForm">Filtres <span>· <?php echo h(implode(' · ', $resume)); ?></span></button>
-    <form class="filtres" id="filtresForm" method="get">
-        <input type="hidden" name="vue" value="<?php echo h($vue); ?>">
-        <?php if ($vue === 'renouvellements' && isset($_GET['sous'])): ?><input type="hidden" name="sous" value="<?php echo h($_GET['sous']); ?>"><?php endif; ?>
-        <?php if ($avecAnnee): ?>
-        <label class="f-champ"><span>Année</span>
-            <select name="annee">
-                <?php for ($y = (int) date('Y'); $y >= 2020; $y--): ?>
-                    <option value="<?php echo $y; ?>"<?php echo $annee === $y ? ' selected' : ''; ?>><?php echo $y; ?></option>
-                <?php endfor; ?>
-            </select></label>
-        <?php endif; ?>
-        <?php if ($vue === 'production'): ?>
-        <label class="f-champ"><span>Mois (graphique/jour)</span>
-            <select name="mois">
-                <?php for ($m = 1; $m <= 12; $m++): ?>
-                    <option value="<?php echo $m; ?>"<?php echo $moisSel === $m ? ' selected' : ''; ?>><?php echo $moisNoms[$m - 1]; ?></option>
-                <?php endfor; ?>
-            </select></label>
-        <?php endif; ?>
-        <?php if ($avecPeriode): ?>
-        <label class="f-champ"><span><?php echo $labelPeriode; ?></span> <input type="date" name="date_deb" value="<?php echo h($date_deb); ?>"></label>
-        <label class="f-champ"><span>au</span> <input type="date" name="date_fin" value="<?php echo h($date_fin); ?>"></label>
-        <?php endif; ?>
-        <?php if ($avecSoc): ?>
-        <label class="f-champ f-plein"><span>Société</span>
-            <select name="soc">
-                <option value="TOUTES"<?php echo $soc_filtre === 'TOUTES' ? ' selected' : ''; ?>>Toutes</option>
-                <?php foreach ($societes as $s): ?>
-                    <option value="<?php echo h($s); ?>"<?php echo $soc_filtre === $s ? ' selected' : ''; ?>><?php echo h($s); ?></option>
-                <?php endforeach; ?>
-            </select></label>
-        <?php endif; ?>
-        <?php if ($vue === 'bordereau'): ?>
-        <label class="f-champ"><span>État</span>
-            <select name="etat_filtre">
-                <option value="TOUS"<?php echo $etat_filtre === 'TOUS' ? ' selected' : ''; ?>>Tous</option>
-                <?php foreach ($etatLabels as $k => $lib): ?>
-                    <option value="<?php echo $k; ?>"<?php echo $etat_filtre === $k ? ' selected' : ''; ?>><?php echo $k . ' — ' . $lib; ?></option>
-                <?php endforeach; ?>
-            </select></label>
-        <label class="f-champ"><span>Trier par</span>
-            <select name="tri">
-                <option value="date_desc"<?php echo $tri === 'date_desc' ? ' selected' : ''; ?>>Date (récent → ancien)</option>
-                <option value="date_asc"<?php echo $tri === 'date_asc' ? ' selected' : ''; ?>>Date (ancien → récent)</option>
-                <option value="societe"<?php echo $tri === 'societe' ? ' selected' : ''; ?>>Société</option>
-            </select></label>
-        <?php endif; ?>
-        <button type="submit">Appliquer</button>
-    </form>
-</div>
-<?php endif; ?>
 <?php
 
 // =================================================================
@@ -1186,8 +957,9 @@ if ($vue === 'activite') {
     // GP d'abord : sa saisonnalité de l'an dernier (le marché) sert aussi au modèle de MCJ, sans historique N-1.
     // Calibration des fourchettes mise en cache pour la journée (hors public_html).
     $cacheCal = function ($qui) use ($now) { return dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/' . $qui . '-' . date('Y-m-d', $now) . '.json'; };
+    $cacheMcj = dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/mcj-' . md5(implode(',', $idsUsed)) . '-' . date('Y-m-d', $now) . '.json'; // propre à la société choisie
     $G = activiteCalcul($gp, $now, null, $cacheCal('gp'));
-    $A = activiteCalcul($mcj, $now, $G['comptes'], $cacheCal('mcj'));
+    $A = activiteCalcul($mcj, $now, $G['comptes'], $cacheMcj);
 
     // ── Période choisie : iframeurs aux mêmes dates l'an dernier (détail par iframeur) et cette année ──
     $debN1 = date('Y-m-d', actAnMoins1(strtotime($date_deb)));
@@ -2745,164 +2517,143 @@ if ($vue === 'renouvellements') {
 }
 
 // =================================================================
-//  VUE BORDEREAU (par défaut)
+//  TABLEAU DE BORD (accueil) et BORDEREAU : la liste des contrats
+//  (une ligne par règlement, rétro calculée comme le bordereau — calculs.php)
 // =================================================================
-
-// ── Garanties (contrats) sur la période + reglements ──────────────
-if (!$idsUsed) {
-    $brut = array();
-} else {
-    $in = implode(',', array_fill(0, count($idsUsed), '?'));
-    $sql = 'SELECT g.id AS gid, g.id_app, g.num_contrat, g.num_garantie, g.duree, g.date_demande,
-                   g.prix_achat AS g_pa, g.marge AS g_marge, g.honoraire AS g_hono, g.id_lb2,
-                   g.prix_assitance, g.prix_pj,
-                   r.id AS rid, r.date_reglement, r.note3, r.etat, r.note2, r.pa, r.marge AS r_marge, r.honoraire AS r_hono,
-                   cl.nom AS client_nom, cl.prenom AS client_prenom, v.categorie AS categorie
-            FROM jl_garantie g
-            JOIN jl_reglement r ON r.id_garantie = g.id
-            LEFT JOIN jl_client cl ON cl.id = g.id_cli
-            LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
-            WHERE g.id_app IN (' . $in . ") AND g.num_contrat <> '' AND DATE(g.date_demande) BETWEEN ? AND ?
-            ORDER BY r.date_reglement DESC, g.id DESC";
-    $st = $pdo->prepare($sql);
-    $params = $idsUsed;
-    $params[] = $date_deb;
-    $params[] = $date_fin;
-    $st->execute($params);
-    $brut = $st->fetchAll();
-}
-
-// Calculs par ligne
-$lignes = array(); $totBanque = 0; $totRcdr = 0; $totHono = 0;
-foreach ($brut as $rw) {
-    $etat = $rw['etat'];
-    if ($etat_filtre !== 'TOUS' && $etat !== $etat_filtre) { continue; }
-
-    $idApp   = (int) $rw['id_app'];
-    $mb      = isset($apMap[$idApp]) ? $apMap[$idApp]['mb'] : 0;
-    $societe = isset($apMap[$idApp]) ? $apMap[$idApp]['societe'] : '';
-
-    $montant_regle = num($rw['note3']);
-    $prime_esc     = num($rw['pa']);
-    $pv            = $prime_esc + num($rw['r_marge']) + num($rw['r_hono']);
-    $prix_ass      = num($rw['prix_assitance']);
-    $prix_dr       = num($rw['prix_pj']);
-    $pv_client     = num($rw['g_pa']) + num($rw['g_marge']) + num($rw['g_hono']) + num($rw['id_lb2']) + $prix_ass + $prix_dr;
-
-    if ($etat === 'A' || $etat === 'R') { $montant_regle = 0; $pv_client = 0; }
-
-    // Rétro RC DR (commissions) + Rétro Honoraires (retro_sup = id_lb2 en marque blanche)
-    if ($mb == 1) {
-        $base = catCam($rw['categorie']) ? ($pv - 1) : $pv;   // règle "1 € camion" (TCP/CAM/REM/TRA)
-        $retro_rcdr = round(($base - $prime_esc) * 0.4764, 2);
-        $retro_hono = round(num($rw['id_lb2']), 2);
-    } else {
-        $retro_rcdr = round($montant_regle - $pv - $prix_ass - $prix_dr, 2);
-        $retro_hono = 0;
-    }
-    if ($retro_rcdr <= 0) { $retro_rcdr = 0; }
-    if ($retro_hono <= 0) { $retro_hono = 0; }
-
-    $totBanque += $montant_regle;
-    $totRcdr   += $retro_rcdr;
-    $totHono   += $retro_hono;
-
-    $lignes[] = array('etat' => $etat, 'gid' => $rw['gid'], 'rid' => $rw['rid'],
-        'dr' => $rw['date_reglement'], 'dd' => $rw['date_demande'], 'nc' => $rw['num_contrat'],
-        'duree' => $rw['duree'], 'client' => trim($rw['client_nom'] . ' ' . $rw['client_prenom']),
-        'societe' => $societe, 'banque' => $montant_regle, 'pvc' => $pv_client,
-        'rcdr' => $retro_rcdr, 'hono' => $retro_hono, 'info' => $rw['note2']);
-}
-$totRetro = $totRcdr + $totHono;
-
-// Tri
-if ($tri === 'date_asc') {
-    usort($lignes, function ($a, $b) { return strtotime($a['dr']) - strtotime($b['dr']); });
-} elseif ($tri === 'societe') {
-    usort($lignes, function ($a, $b) {
-        $c = strcasecmp($a['societe'], $b['societe']);
-        return $c !== 0 ? $c : (strtotime($b['dr']) - strtotime($a['dr']));
-    });
-} else { // date_desc
-    usort($lignes, function ($a, $b) { return strtotime($b['dr']) - strtotime($a['dr']); });
-}
+$modeListe = ($vue === 'bordereau') ? 'bordereau' : 'tableau';
+$lignes = contratsLignes($pdo, $idsUsed, $apMap, $date_deb, $date_fin);
 
 if ($EXPORT === 'csv') {
-    $csv = array(array('Etat', 'ID Gar', 'ID Reg', 'Regle le', 'Demande', 'N contrat', 'Duree', 'Client', 'Societe', 'Banque', 'PV client', 'Retro RC DR', 'Retro Honoraires', 'Total retro', 'Info'));
-    foreach ($lignes as $l) {
-        $csv[] = array($l['etat'], $l['gid'], $l['rid'], dateFr($l['dr']), dateFr($l['dd']), $l['nc'], $l['duree'], $l['client'], $l['societe'],
-            $l['banque'], $l['pvc'], $l['rcdr'], $l['hono'], $l['rcdr'] + $l['hono'], $l['info']);
+    $sel = contratsFiltrer($lignes, isset($_GET['etat']) ? (string) $_GET['etat'] : '', isset($_GET['q']) ? (string) $_GET['q'] : '',
+                           isset($_GET['tri']) ? (string) $_GET['tri'] : ($modeListe === 'bordereau' ? 'dr_desc' : 'dd_desc'));
+    $csv = array(array('Etat', 'ID Gar', 'ID Reg', 'Regle le', 'Demande', 'N contrat', 'Duree', 'Client', 'Societe', 'Immatriculation',
+                       'Banque', 'PV client', 'Retro RC DR', 'Retro Honoraires', 'Total retro', 'Info'));
+    foreach ($sel as $l) {
+        $csv[] = array($l['etat'], $l['gid'], $l['rid'], dateFr($l['dr']), dateFr($l['dd']), $l['nc'], $l['duree'], $l['client'], $l['soc'], $l['immat'],
+                       $l['banque'], $l['pvc'], $l['rcdr'], $l['hono'], $l['rcdr'] + $l['hono'], $l['info']);
     }
-    csvOut('bordereau_' . $date_deb . '_' . $date_fin . '.csv', $csv);
+    csvOut(($modeListe === 'bordereau' ? 'bordereau_' : 'contrats_') . $date_deb . '_' . $date_fin . '.csv', $csv);
 }
-?>
 
-<div class="stats">
-    <div class="stat"><b><?php echo count($lignes); ?></b><span>Lignes (règlements)</span></div>
-    <div class="stat"><b><?php echo euros($totBanque); ?></b><span>Total réglé (banque)</span></div>
-    <div class="stat"><b><?php echo euros($totRcdr); ?></b><span>Rétro RC DR (commissions)</span></div>
-    <div class="stat"><b><?php echo euros($totHono); ?></b><span>Rétro Honoraires</span></div>
-    <div class="stat hl"><b><?php echo euros($totRetro); ?></b><span>Total à rétrocéder à <?php echo h($LABEL); ?></span></div>
-</div>
+$totListe = array('lignes' => count($lignes), 'banque' => 0.0, 'rcdr' => 0.0, 'hono' => 0.0);
+foreach ($lignes as $l) { $totListe['banque'] += $l['banque']; $totListe['rcdr'] += $l['rcdr']; $totListe['hono'] += $l['hono']; }
+$totListe['retro'] = $totListe['rcdr'] + $totListe['hono'];
+$libSoc = $soc_filtre === 'TOUTES' ? 'toutes sociétés' : $soc_filtre;
 
-<p><a href="<?php echo h(lienCsv()); ?>" style="display:inline-block;background:#1a7d49;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none">⬇ Exporter en CSV</a></p>
-<div class="legende">
-    <span style="background:#FFF0F0">En cours (C)</span>
-    <span style="background:#FFD0F0">Annulé / autre</span>
-    <span style="background:#fff;border:1px solid #ddd">Payé (P)</span>
-</div>
+// ── Tableau de bord : chiffres clés (mêmes calculs que l'onglet Activité) et rétro réalisée ──
+if ($modeListe === 'tableau') {
+    $now = time();
+    $horodatages = function ($sql, $params) use ($pdo) {
+        $st = $pdo->prepare($sql); $st->execute($params); $out = array();
+        foreach ($st->fetchAll() as $r) { $t = strtotime($r['d']); if ($t) { $out[] = $t; } }
+        return $out;
+    };
+    $debut = activiteDebut($now);
+    $mcj = array();
+    if ($idsUsed) {
+        $in = implode(',', array_fill(0, count($idsUsed), '?'));
+        $p = $idsUsed; $p[] = $debut;
+        $mcj = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?", $p);
+    }
+    $gp = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
+                        WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?", array($debut));
+    $saison = array(); foreach ($gp as $t) { if ($t <= $now) { $d = date('Y-m-d', $t); $saison[$d] = (isset($saison[$d]) ? $saison[$d] : 0) + 1; } }
+    $A = activiteCalcul($mcj, $now, $saison, dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/mcj-' . md5(implode(',', $idsUsed)) . '-' . date('Y-m-d', $now) . '.json');
+    $P = $A['periodes'];
 
-<?php if (!$lignes): ?>
-    <p class="muted">Aucun contrat pour <?php echo $soc_filtre === 'TOUTES' ? 'cet apporteur' : h($soc_filtre); ?>
-    du <?php echo dateFr($date_deb); ?> au <?php echo dateFr($date_fin); ?><?php echo $etat_filtre !== 'TOUS' ? ' (état ' . h($etat_filtre) . ')' : ''; ?>.</p>
-<?php else: ?>
-<div style="overflow:auto">
-<table data-m="cartes" data-col="3" data-titre="8" data-fort="14" data-cache="2,3,7" data-large="15">
-    <thead><tr>
-        <th>État</th><th>ID Gar</th><th>ID Rég</th><th>Réglé le</th><th>Demande</th>
-        <th>N° contrat</th><th>Durée</th><th>Client</th><th>Société</th>
-        <th class="num">Banque</th><th class="num">PV client</th>
-        <th class="num">Rétro RC DR</th><th class="num">Rétro Honoraires</th><th class="num">Total rétro</th><th>Info</th>
-    </tr></thead>
-    <tbody>
-    <?php foreach ($lignes as $l):
-        $bg = ($l['etat'] === 'P') ? '#ffffff' : (($l['etat'] === 'C') ? '#FFF0F0' : '#FFD0F0');
-        $mt = ($l['banque'] <= 0) ? '#ffdede' : $bg;
-        $ligneTot = $l['rcdr'] + $l['hono'];
-        $fw = ($ligneTot > 0) ? 'font-weight:bold;' : '';
+    // Rétro réalisée aujourd'hui, cette semaine, ce mois-ci, cette année (même calcul que la Production).
+    $lundiIso = date('Y-m-d', strtotime('monday this week', $now));
+    $bornes = array('jour' => $aujourdhuiIso, 'semaine' => $lundiIso, 'mois' => date('Y-m-01', $now), 'annee' => date('Y-01-01', $now));
+    $retroP = array('jour' => 0.0, 'semaine' => 0.0, 'mois' => 0.0, 'annee' => 0.0);
+    if ($idsUsed) {
+        $in = implode(',', array_fill(0, count($idsUsed), '?'));
+        $st = $pdo->prepare("SELECT g.id_app, DATE(g.date_demande) AS d, g.prix_assitance, g.prix_pj, g.id_lb2,
+                                    r.note3, r.pa, r.marge AS r_marge, r.honoraire AS r_hono, r.etat, v.categorie AS categorie
+                             FROM jl_garantie g JOIN jl_reglement r ON r.id_garantie = g.id LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
+                             WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND DATE(g.date_demande) BETWEEN ? AND ?");
+        $p = $idsUsed; $p[] = min($bornes); $p[] = $aujourdhuiIso; $st->execute($p);
+        foreach ($st->fetchAll() as $r) {
+            $v = retroLigne($r, isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['mb'] : 0);
+            foreach ($bornes as $k => $b) { if ($r['d'] >= $b) { $retroP[$k] += $v; } }
+        }
+    }
+    $jSem = array(1 => 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche');
+    $mNom = array(1 => 'janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre');
+    $n0 = function ($v) { return number_format(round($v), 0, ',', "\xc2\xa0"); }; // espace insécable : pas de coupure dans un nombre
+    $cartes = array(
+        'jour'    => array('Aujourd\'hui', $jSem[(int) date('N', $now)] . ' ' . (int) date('j', $now) . ' ' . $mNom[(int) date('n', $now)]),
+        'semaine' => array('Cette semaine', 'depuis lundi'),
+        'mois'    => array('Ce mois-ci', $mNom[(int) date('n', $now)]),
+        'annee'   => array('Cette année', 'depuis le 1er janvier'),
+    );
     ?>
-        <tr style="background:<?php echo $bg; ?>">
-            <td class="ctr"><strong><?php echo h($l['etat']); ?></strong> <span class="muted"><?php echo isset($etatLabels[$l['etat']]) ? h($etatLabels[$l['etat']]) : ''; ?></span></td>
-            <td class="ctr"><?php echo (int) $l['gid']; ?></td>
-            <td class="ctr"><?php echo (int) $l['rid']; ?></td>
-            <td><?php echo dateFr($l['dr']); ?></td>
-            <td><?php echo dateFr($l['dd']); ?></td>
-            <td><?php echo h($l['nc']); ?></td>
-            <td class="ctr"><?php echo h($l['duree']); ?></td>
-            <td><?php echo h($l['client']); ?></td>
-            <td><?php echo h($l['societe']); ?></td>
-            <td class="num" style="background:<?php echo $mt; ?>"><?php echo euros($l['banque']); ?></td>
-            <td class="num"><?php echo euros($l['pvc']); ?></td>
-            <td class="num"><?php echo euros($l['rcdr']); ?></td>
-            <td class="num"><?php echo euros($l['hono']); ?></td>
-            <td class="num" style="<?php echo $fw; ?>"><?php echo euros($ligneTot); ?></td>
-            <td><?php echo h($l['info']); ?></td>
-        </tr>
+    <div class="tb-cartes">
+    <?php foreach ($cartes as $k => $c): $v = $P[$k]; ?>
+        <div class="tb-carte<?php echo $k === 'jour' ? ' une' : ''; ?>">
+            <div class="tb-lib"><?php echo h($c[0]); ?> <span><?php echo h($c[1]); ?></span></div>
+            <div class="tb-val"><?php echo $n0($v['reel']); ?> <small>contrat<?php echo $v['reel'] > 1 ? 's' : ''; ?></small></div>
+            <div class="tb-prev"><?php if ($v['prevision'] !== null): ?>
+                <?php echo $k === 'annee' ? 'prévu au 31/12' : 'prévu'; ?> <b><?php echo $n0($v['prevision']); ?></b>
+                <span>(<?php echo $n0($v['fourchette'][0]); ?>–<?php echo $n0($v['fourchette'][1]); ?>)</span>
+            <?php else: ?>&nbsp;<?php endif; ?></div>
+            <div class="tb-retro"><span>Rétro</span><b><?php echo euros($retroP[$k]); ?></b></div>
+        </div>
     <?php endforeach; ?>
-    </tbody>
-    <tfoot><tr style="font-weight:bold;background:#eef4ff">
-        <td colspan="9" style="text-align:right">TOTAUX</td>
-        <td class="num"><?php echo euros($totBanque); ?></td>
-        <td></td>
-        <td class="num"><?php echo euros($totRcdr); ?></td>
-        <td class="num"><?php echo euros($totHono); ?></td>
-        <td class="num"><?php echo euros($totRetro); ?></td>
-        <td></td>
-    </tr></tfoot>
-</table>
-</div>
-<?php endif; ?>
-
-<p class="tools">Outil : <a href="?t=jl_garantie">jl_garantie</a> · <a href="?t=jl_reglement">jl_reglement</a> · <a href="?t=jl_app">jl_app</a></p>
-
+    </div>
+    <?php
+} else {
+    ?>
+    <div class="stats" style="margin-top:0">
+        <div class="stat"><b class="lc-somme" data-somme="lignes"><?php echo number_format($totListe['lignes'], 0, ',', ' '); ?></b><span>Lignes (règlements)</span></div>
+        <div class="stat"><b class="lc-somme" data-somme="banque"><?php echo euros($totListe['banque']); ?></b><span>Total réglé (banque)</span></div>
+        <div class="stat"><b class="lc-somme" data-somme="rcdr"><?php echo euros($totListe['rcdr']); ?></b><span>Rétro RC DR (commissions)</span></div>
+        <div class="stat"><b class="lc-somme" data-somme="hono"><?php echo euros($totListe['hono']); ?></b><span>Rétro honoraires</span></div>
+        <div class="stat hl"><b class="lc-somme" data-somme="retro"><?php echo euros($totListe['retro']); ?></b><span>Total à rétrocéder à <?php echo h($LABEL); ?></span></div>
+    </div>
+    <?php
+}
+$donnees = array();
+foreach ($lignes as $l) { $l['note'] = noteFmt($l['note']); $donnees[] = $l; }
+$exportBase = '?' . http_build_query(array('vue' => $vue, 'export' => 'csv'));
+?>
+<section class="lc" aria-label="Liste des contrats">
+    <div class="lc-tete">
+        <div><h2>Contrats</h2><p>Demandés du <?php echo dateFr($date_deb); ?> au <?php echo dateFr($date_fin); ?> · <?php echo h($libSoc); ?></p></div>
+        <div class="lc-outils">
+            <label class="lc-recherche"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+                <input id="lcQ" class="champ" type="search" placeholder="Client, plaque, n° de contrat…" aria-label="Rechercher un contrat" autocomplete="off"></label>
+            <select id="lcTri" class="champ" aria-label="Trier">
+                <option value="dd_desc">Plus récents</option><option value="dd_asc">Plus anciens</option><option value="dr_desc">Date de règlement</option>
+                <option value="retro_desc">Rétro la plus haute</option><option value="client">Client (A → Z)</option><option value="soc">Société</option>
+            </select>
+            <a id="lcExport" class="btn btn-sec" href="<?php echo h($exportBase); ?>"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>CSV</a>
+        </div>
+    </div>
+    <div class="lc-puces" id="lcPuces" role="group" aria-label="État du règlement"></div>
+    <div style="overflow-x:auto">
+        <table class="lc-table">
+            <thead><tr><th>Date</th><th>Client</th><th>Contrat</th><th>Société</th><th>État</th><th class="num">Réglé</th><th class="num">Rétro</th><th></th></tr></thead>
+            <tbody id="lcCorps">
+            <?php // Sans JavaScript : la liste complète, rendue côté serveur.
+            foreach (array_slice($lignes, 0, 200) as $l): ?>
+                <tr><td><?php echo dateFr($l['dd']); ?></td><td><b><?php echo h($l['client']); ?></b></td><td><?php echo h($l['nc']); ?></td><td><?php echo h($l['soc']); ?></td>
+                    <td><span class="badge b-<?php echo h($l['etat']); ?>"><?php echo h(isset($etatLabels[$l['etat']]) ? $etatLabels[$l['etat']] : $l['etat']); ?></span></td>
+                    <td class="num"><?php echo euros($l['banque']); ?></td><td class="num"><?php echo euros($l['rcdr'] + $l['hono']); ?></td><td></td></tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+    <div class="lc-plus" id="lcPlus"></div>
+    <div class="lc-pied" id="lcPied"></div>
+</section>
+<div class="fiche-voile" id="ficheVoile"></div>
+<aside class="fiche" id="fiche" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="ficheTitre">
+    <div class="fiche-tete"><div><h2 id="ficheTitre"></h2><p id="ficheSous"></p></div><button type="button" class="fiche-fermer" id="ficheFermer" aria-label="Fermer la fiche">×</button></div>
+    <div class="fiche-corps" id="ficheCorps"></div>
+</aside>
+<p class="tools">Une ligne par règlement · rétro calculée comme le bordereau (commission RC DR + honoraires) · <a href="?t=jl_garantie">jl_garantie</a> · <a href="?t=jl_reglement">jl_reglement</a></p>
+<script>window.CONTRATS = <?php echo json_encode(array('lignes' => $donnees, 'tri' => $modeListe === 'bordereau' ? 'dr_desc' : 'dd_desc', 'export' => $exportBase),
+                                                 JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?>;</script>
+<script src="contrats.js?v=<?php echo (int) @filemtime(dirname(__FILE__) . '/contrats.js'); ?>"></script>
+</main></div></div>
 </body></html>

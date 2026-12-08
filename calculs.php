@@ -127,3 +127,79 @@ function pvStatistiques($parContrat, $saison, $debutDonnees, $now, $cacheCal) {
     return array('ok' => true, 'nMoy' => $mens['moy'], 'nCov' => $mens['cov'], 'r' => $rm, 'sr' => sqrt($s2 / max(1, $nr - 1)), 'nr' => $nr,
                  'kappa' => $mens['kappa'], 'jours' => $mod['jours'], 'modele' => $mod, 'calibration' => $cal);
 }
+
+/**
+ * Lignes de la liste des contrats (une par règlement, comme le bordereau) des apporteurs $ids, demandés entre $deb et $fin :
+ * client, véhicule, contrat, règlement et rétro (même calcul que le bordereau : banque, PV client, commission RC DR, honoraires).
+ */
+function contratsLignes($pdo, $ids, $apMap, $deb, $fin) {
+    if (!$ids) { return array(); }
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $st = $pdo->prepare("SELECT g.id AS gid, g.id_app, g.num_contrat, g.num_garantie, g.duree, g.formule, g.type_contrat, g.date_demande, g.date_effet, g.date_fin,
+                                g.prix_achat AS g_pa, g.marge AS g_marge, g.honoraire AS g_hono, g.id_lb2, g.prix_assitance, g.prix_pj, g.note,
+                                r.id AS rid, r.date_reglement, r.note3, r.etat, r.note2, r.pa, r.marge AS r_marge, r.honoraire AS r_hono,
+                                cl.nom AS cnom, cl.prenom AS cprenom, cl.mail AS cmail, cl.mobile AS cmobile, cl.telephone AS ctel,
+                                cl.adresse AS cadresse, cl.code_postal AS ccp, cl.ville AS cville,
+                                v.immatriculation AS immat, v.marque, v.modele, v.categorie AS categorie
+                         FROM jl_garantie g
+                         JOIN jl_reglement r ON r.id_garantie = g.id
+                         LEFT JOIN jl_client cl ON cl.id = g.id_cli
+                         LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
+                         WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND DATE(g.date_demande) BETWEEN ? AND ?
+                         ORDER BY g.date_demande DESC, g.id DESC");
+    $p = $ids; $p[] = $deb; $p[] = $fin;
+    $st->execute($p);
+    $out = array();
+    foreach ($st->fetchAll() as $rw) {
+        $idApp = (int) $rw['id_app'];
+        $mb = isset($apMap[$idApp]) ? $apMap[$idApp]['mb'] : 0;
+        $etat = (string) $rw['etat'];
+        $banque = num($rw['note3']);
+        $pvc = num($rw['g_pa']) + num($rw['g_marge']) + num($rw['g_hono']) + num($rw['id_lb2']) + num($rw['prix_assitance']) + num($rw['prix_pj']);
+        if ($etat === 'A' || $etat === 'R') { $banque = 0; $pvc = 0; }
+        list($rc, $ho) = retroDetail($rw, $mb);
+        $out[] = array(
+            'gid' => (int) $rw['gid'], 'rid' => (int) $rw['rid'], 'etat' => $etat,
+            'dd' => (string) $rw['date_demande'], 'dr' => (string) $rw['date_reglement'], 'de' => (string) $rw['date_effet'], 'df' => (string) $rw['date_fin'],
+            'nc' => (string) $rw['num_contrat'], 'ng' => (string) $rw['num_garantie'], 'duree' => (string) $rw['duree'],
+            'formule' => (string) $rw['formule'], 'type' => (string) $rw['type_contrat'],
+            'client' => trim($rw['cnom'] . ' ' . $rw['cprenom']), 'mail' => (string) $rw['cmail'], 'mobile' => (string) $rw['cmobile'], 'tel' => (string) $rw['ctel'],
+            'adresse' => trim($rw['cadresse'] . ', ' . trim($rw['ccp'] . ' ' . $rw['cville']), ', '), 'ville' => (string) $rw['cville'],
+            'immat' => (string) $rw['immat'], 'vehicule' => trim($rw['marque'] . ' ' . $rw['modele']), 'cat' => (string) $rw['categorie'],
+            'soc' => isset($apMap[$idApp]) ? $apMap[$idApp]['societe'] : '', 'mb' => $mb,
+            'banque' => round($banque, 2), 'pvc' => round($pvc, 2), 'pa' => round(num($rw['pa']), 2), 'marge' => round(num($rw['r_marge']), 2),
+            'honoR' => round(num($rw['r_hono']), 2), 'rcdr' => $rc, 'hono' => $ho, 'info' => (string) $rw['note2'], 'note' => (string) $rw['note'],
+        );
+    }
+    return $out;
+}
+
+/** Texte comparable pour la recherche : minuscules, sans accents, sans espaces ni tirets (plaques). */
+function rechercheNorm($s) {
+    $s = (string) $s;
+    $s = strtr(function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s), array('À' => 'a', 'É' => 'e', 'È' => 'e', 'Ç' => 'c','à' => 'a', 'â' => 'a', 'ä' => 'a', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e', 'î' => 'i', 'ï' => 'i',
+        'ô' => 'o', 'ö' => 'o', 'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ç' => 'c', 'ÿ' => 'y', 'œ' => 'oe'));
+    return preg_replace('/[\s\-\.]+/', '', $s);
+}
+
+/** Filtre et trie les lignes comme la liste à l'écran (export CSV) : état, recherche, tri. */
+function contratsFiltrer($lignes, $etat, $q, $tri) {
+    $qn = rechercheNorm($q); $out = array();
+    foreach ($lignes as $l) {
+        if ($etat !== '' && $l['etat'] !== $etat) { continue; }
+        if ($qn !== '' && strpos(rechercheNorm($l['client'] . '|' . $l['nc'] . '|' . $l['ng'] . '|' . $l['immat'] . '|' . $l['vehicule'] . '|' . $l['ville'] . '|' . $l['mail'] . '|' . $l['mobile'] . '|' . $l['soc']), $qn) === false) { continue; }
+        $out[] = $l;
+    }
+    // Mêmes tris que contrats.js ; en cas d'égalité : plus récent d'abord, puis n° de règlement décroissant.
+    $sgn = function ($x) { return $x < 0 ? -1 : ($x > 0 ? 1 : 0); };
+    $recent = function ($a, $b) use ($sgn) { return $sgn(strcmp($b['dd'], $a['dd'])) ?: $b['rid'] - $a['rid']; };
+    $cmp = array(
+        'dd_asc' => function ($a, $b) use ($sgn) { return $sgn(strcmp($a['dd'], $b['dd'])) ?: $a['rid'] - $b['rid']; },
+        'dr_desc' => function ($a, $b) use ($sgn, $recent) { return $sgn(strcmp($b['dr'], $a['dr'])) ?: $recent($a, $b); },
+        'retro_desc' => function ($a, $b) use ($recent) { return (int) round((($b['rcdr'] + $b['hono']) - ($a['rcdr'] + $a['hono'])) * 100) ?: $recent($a, $b); },
+        'client' => function ($a, $b) use ($sgn, $recent) { return $sgn(strcmp(rechercheNorm($a['client']), rechercheNorm($b['client']))) ?: $recent($a, $b); },
+        'soc' => function ($a, $b) use ($sgn, $recent) { return $sgn(strcmp(rechercheNorm($a['soc']), rechercheNorm($b['soc']))) ?: $recent($a, $b); },
+    );
+    usort($out, isset($cmp[$tri]) ? $cmp[$tri] : $recent);
+    return $out;
+}
