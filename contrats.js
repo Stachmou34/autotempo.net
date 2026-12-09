@@ -50,8 +50,64 @@
   /** Nombre de lignes par état (pour les puces), sur la sélection de la recherche. */
   function parEtat(lignes) { var n = {}; lignes.forEach(function (l) { n[l.etat] = (n[l.etat] || 0) + 1; }); return n; }
 
+  /** Arrondi au centime comme PHP round() : demi-centime arrondi loin de zéro, erreurs binaires corrigées (1,005 → 1,01). */
+  function centimes(v) {
+    var a = Math.round(Number((Math.abs(v) * 100).toPrecision(15))) / 100;
+    return v < 0 ? -a : a;
+  }
+  /**
+   * Détail du calcul de la rétro d'une ligne, pas à pas, avec la formule du bordereau (calculs.php, retroDetail) et les montants
+   * bruts de la ligne (l.calc) :
+   *   cas général   : commission RC DR = réglé − prime escomptée − marge − honoraires du règlement − assistance − PJ ;
+   *                   le réglé compte 0 si le règlement est annulé ou remboursé ; honoraires = 0 ;
+   *   marque blanche : commission RC DR = (prix de vente − 1 € si camion − prime escomptée) × 47,64 % ;
+   *                   honoraires = honoraires marque blanche ; l'état du règlement n'entre pas dans le calcul.
+   * Chaque part est ramenée à 0 si elle est négative. Renvoie { mb, formule, lignes: [{ op, lib, v, cls }], rcdr, hono, ecart } :
+   * ecart = true si le recalcul ne retrouve pas au centime la rétro de la liste (les montants de la liste restent la référence).
+   */
+  function detailRetro(l) {
+    var c = l.calc || {}, L = [], rcdr, hono, brut;
+    var pa = c.pa || 0, marge = c.marge || 0, honoR = c.hono || 0, pv = pa + marge + honoR;
+    var annule = l.etat === 'A' || l.etat === 'R', nomEtat = l.etat === 'A' ? 'annulé' : 'remboursé';
+    var ligne = function (op, lib, v, cls) { L.push({ op: op, lib: lib, v: v, cls: cls || '' }); };
+    var note = function (lib) { L.push({ op: '', lib: lib, v: null, cls: 'note' }); };
+    var mb = +l.mb === 1;
+    if (mb) {
+      ligne('', 'Prix de vente', pv);
+      if (c.cam) { ligne('−', 'Règle camion' + (l.cat ? ' (' + l.cat + ')' : ''), 1); }
+      ligne('−', 'Prime escomptée', pa);
+      brut = (c.cam ? pv - 1 : pv) - pa;
+      ligne('=', 'Marge brute', brut, 'sous');
+      brut = centimes(brut * 0.4764);
+      rcdr = Math.max(0, brut);
+      ligne('×', 'Commission RC DR (47,64 %)', rcdr, 'res');
+      if (brut < 0) { note('Résultat négatif (−' + (-brut).toFixed(2).replace('.', ',') + ' €), ramené à 0 €.'); }
+      hono = Math.max(0, centimes(c.lb2 || 0));
+      ligne('+', 'Honoraires marque blanche', hono);
+      ligne('=', 'Rétro', rcdr + hono, 'tot');
+      if (annule) { note('Règlement ' + nomEtat + ' : en marque blanche, l\'état n\'entre pas dans le calcul.'); }
+    } else {
+      var regle = annule ? 0 : (c.regle || 0);
+      ligne('', annule ? 'Réglé (compté 0 €, règlement ' + nomEtat + ')' : 'Réglé (banque)', regle);
+      ligne('−', 'Prime escomptée', pa);
+      ligne('−', 'Marge', marge);
+      if (honoR) { ligne('−', 'Honoraires du règlement', honoR); }
+      if (c.ass) { ligne('−', 'Assistance', c.ass); }
+      if (c.pj) { ligne('−', 'Protection juridique', c.pj); }
+      brut = centimes(regle - pv - (c.ass || 0) - (c.pj || 0));
+      rcdr = Math.max(0, brut); hono = 0;
+      ligne('=', 'Rétro (commission RC DR)', rcdr, 'tot');
+      if (brut < 0) { note('Résultat négatif (−' + (-brut).toFixed(2).replace('.', ',') + ' €), ramené à 0 €.'); }
+    }
+    var ecart = Math.abs(rcdr - (l.rcdr || 0)) > 0.004 || Math.abs(hono - (l.hono || 0)) > 0.004;
+    return {
+      mb: mb, lignes: L, rcdr: rcdr, hono: hono, ecart: ecart,
+      formule: mb ? '(prix de vente − prime) × 47,64 % + honoraires' : 'réglé − prime − marge − honoraires − assistance − PJ'
+    };
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { norm: norm, filtrer: filtrer, trier: trier, totaux: totaux, parEtat: parEtat, ETATS: ETATS };
+    module.exports = { norm: norm, filtrer: filtrer, trier: trier, totaux: totaux, parEtat: parEtat, centimes: centimes, detailRetro: detailRetro, ETATS: ETATS };
   }
   if (typeof document === 'undefined' || !root.CONTRATS) { return; }
 
@@ -68,6 +124,7 @@
   var etat = '', q = '', tri = D.tri || 'dd_desc', limite = PAS, courant = [];
 
   function rendre() {
+    cacherBulle();
     var trouves = filtrer(D.lignes, '', q), n = parEtat(trouves);
     courant = trier(etat ? trouves.filter(function (l) { return l.etat === etat; }) : trouves, tri);
 
@@ -90,7 +147,7 @@
         + '<td class="c-soc">' + esc(l.soc) + '</td>'
         + '<td class="c-etat">' + badge(l.etat) + '</td>'
         + '<td class="c-banque num">' + euros(l.banque) + '</td>'
-        + '<td class="c-retro num">' + euros(retro(l)) + '</td>'
+        + '<td class="c-retro num"><span class="rt-m">' + euros(retro(l)) + '</span></td>'
         + '<td class="c-fl">›</td></tr>';
     });
     $('lcCorps').innerHTML = h || '<tr><td colspan="8" class="lc-vide">Aucun contrat ne correspond' + (q ? ' à « ' + esc(q) + ' »' : '') + ' sur cette période.</td></tr>';
@@ -109,13 +166,53 @@
     if (ex) { ex.href = D.export + '&etat=' + encodeURIComponent(etat) + '&q=' + encodeURIComponent(q) + '&tri=' + encodeURIComponent(tri); }
   }
 
+  // ── Détail de la rétro : bulle au survol d'un contrat (souris, clavier) et bloc dans la fiche ──
+  function htmlDetail(d) {
+    var h = '<div class="rt-formule">' + esc(d.formule) + '</div>';
+    d.lignes.forEach(function (x) {
+      h += x.cls === 'note' ? '<div class="rt-note">' + esc(x.lib) + '</div>'
+        : '<div class="rt-l ' + x.cls + '"><span class="rt-op">' + x.op + '</span><span>' + esc(x.lib) + '</span><b>' + euros(x.v) + '</b></div>';
+    });
+    if (d.ecart) { h += '<div class="rt-note">Le recalcul ne retombe pas au centime : la liste affiche la rétro enregistrée.</div>'; }
+    return h;
+  }
+  function titreDetail(d) { return d.mb ? 'Marque blanche' : 'Cas général'; }
+  var bulle = null, bulleTr = null, bulleCible = null, bulleMin = null;
+  var pointeur = !!(root.matchMedia && root.matchMedia('(hover: hover) and (pointer: fine)').matches);
+  function montrerBulle(tr) {
+    var l = courant[+tr.getAttribute('data-i')];
+    if (!l || !document.body.contains(tr)) { return; }
+    if (!bulle) {
+      bulle = document.createElement('div');
+      bulle.className = 'rt-bulle'; bulle.id = 'rtBulle'; bulle.setAttribute('role', 'tooltip');
+      document.body.appendChild(bulle);
+    }
+    var d = detailRetro(l);
+    bulle.innerHTML = '<div class="rt-titre">Calcul de la rétro<span>' + titreDetail(d) + '</span></div>' + htmlDetail(d);
+    if (bulleTr && bulleTr !== tr) { bulleTr.removeAttribute('aria-describedby'); }
+    bulleTr = tr; tr.setAttribute('aria-describedby', 'rtBulle');
+    // Juste sous la ligne, alignée à droite sur le montant de la rétro ; au-dessus de la ligne s'il n'y a pas la place en bas de l'écran.
+    var r = (tr.querySelector('.c-retro .rt-m') || tr).getBoundingClientRect(), rl = tr.getBoundingClientRect(), lb = bulle.offsetWidth, hb = bulle.offsetHeight;
+    var haut = rl.bottom + 4;
+    if (haut + hb > root.innerHeight - 8) { haut = Math.max(8, rl.top - hb - 4); }
+    bulle.style.top = Math.round(haut) + 'px';
+    bulle.style.left = Math.round(Math.min(root.innerWidth - lb - 8, Math.max(8, r.right - lb + 12))) + 'px';
+    bulle.classList.add('on');
+  }
+  function cacherBulle() {
+    clearTimeout(bulleMin); bulleCible = null;
+    if (bulle) { bulle.classList.remove('on'); }
+    if (bulleTr) { bulleTr.removeAttribute('aria-describedby'); bulleTr = null; }
+  }
+
   // ── Fiche ──
   var dernierFocus = null;
   function ligneFiche(lib, val) { return val === '' || val === null || val === undefined ? '' : '<dt>' + esc(lib) + '</dt><dd>' + val + '</dd>'; }
   function ouvrir(l) {
     var tel = function (n) { return n ? '<a href="tel:' + esc(String(n).replace(/[^0-9+]/g, '')) + '">' + esc(n) + '</a>' : ''; };
-    var b = '<div class="fiche-total"><span>Rétro totale</span><b>' + euros(retro(l)) + '</b></div><dl style="margin-top:10px">'
-      + ligneFiche('Commission RC DR', euros(l.rcdr)) + ligneFiche(l.mb ? 'Honoraires (marque blanche)' : 'Honoraires', euros(l.hono)) + '</dl>';
+    var d = detailRetro(l);
+    var b = '<div class="fiche-total"><span>Rétro totale</span><b>' + euros(retro(l)) + '</b></div>'
+      + '<div class="rt-fiche"><div class="rt-titre">Détail du calcul<span>' + titreDetail(d) + '</span></div>' + htmlDetail(d) + '</div>';
     var actions = (l.mobile || l.tel ? '<a class="btn" href="tel:' + esc(String(l.mobile || l.tel).replace(/[^0-9+]/g, '')) + '">Appeler</a>' : '')
       + (l.mail ? '<a class="btn btn-sec" href="mailto:' + esc(l.mail) + '">Écrire</a>' : '');
     if (actions) { b += '<div class="fiche-actions">' + actions + '</div>'; }
@@ -134,6 +231,7 @@
     $('ficheSous').innerHTML = esc(l.nc) + ' · ' + badge(l.etat);
     $('ficheCorps').innerHTML = b;
     $('ficheCorps').scrollTop = 0;
+    cacherBulle();
     dernierFocus = document.activeElement;
     document.documentElement.classList.add('fiche-ouverte');
     $('fiche').setAttribute('aria-hidden', 'false');
@@ -155,8 +253,27 @@
   $('lcPlus').addEventListener('click', function (e) { if (e.target.closest('button')) { limite += PAS; rendre(); } });
   $('lcCorps').addEventListener('click', function (e) { var tr = e.target.closest('tr[data-i]'); if (tr) { ouvrir(courant[+tr.getAttribute('data-i')]); } });
   $('lcCorps').addEventListener('keydown', function (e) { if (e.key === 'Enter') { var tr = e.target.closest('tr[data-i]'); if (tr) { ouvrir(courant[+tr.getAttribute('data-i')]); } } });
+  if (pointeur) {
+    // Survol : petit délai pour ne pas faire clignoter la bulle en traversant la liste ; d'une ligne à l'autre, elle suit sans délai.
+    $('lcCorps').addEventListener('mouseover', function (e) {
+      var tr = e.target.closest('tr[data-i]');
+      if (!tr || tr === bulleTr || tr === bulleCible) { return; }
+      clearTimeout(bulleMin); bulleCible = tr;
+      bulleMin = setTimeout(function () { bulleCible = null; montrerBulle(tr); }, bulleTr ? 0 : 250);
+    });
+    $('lcCorps').addEventListener('mouseleave', cacherBulle);
+  }
+  // Clavier : la bulle suit la ligne qui a le focus (Tab), sans gêner le clic qui ouvre la fiche.
+  $('lcCorps').addEventListener('focusin', function (e) {
+    var tr = e.target.closest('tr[data-i]'), clavier = false;
+    try { clavier = tr && tr.matches(':focus-visible'); } catch (err) { clavier = false; }
+    if (clavier) { clearTimeout(bulleMin); montrerBulle(tr); }
+  });
+  $('lcCorps').addEventListener('focusout', function () { if (!pointeur || !bulleTr || !bulleTr.matches(':hover')) { cacherBulle(); } });
+  root.addEventListener('scroll', cacherBulle, true);
+  root.addEventListener('resize', cacherBulle);
   $('ficheFermer').addEventListener('click', fermer);
   $('ficheVoile').addEventListener('click', fermer);
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { fermer(); } });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { cacherBulle(); fermer(); } });
   rendre();
 })(typeof window !== 'undefined' ? window : this);
