@@ -169,9 +169,6 @@ function contratsLignes($pdo, $ids, $apMap, $deb, $fin) {
             'soc' => isset($apMap[$idApp]) ? $apMap[$idApp]['societe'] : '', 'mb' => $mb,
             'banque' => round($banque, 2), 'pvc' => round($pvc, 2), 'pa' => round(num($rw['pa']), 2), 'marge' => round(num($rw['r_marge']), 2),
             'honoR' => round(num($rw['r_hono']), 2), 'rcdr' => $rc, 'hono' => $ho, 'info' => (string) $rw['note2'], 'note' => (string) $rw['note'],
-            // montants bruts du calcul de la rétro (détail affiché au survol et dans la fiche)
-            'calc' => array('regle' => num($rw['note3']), 'pa' => num($rw['pa']), 'marge' => num($rw['r_marge']), 'hono' => num($rw['r_hono']),
-                            'ass' => num($rw['prix_assitance']), 'pj' => num($rw['prix_pj']), 'lb2' => num($rw['id_lb2']), 'cam' => catCam($rw['categorie']) ? 1 : 0),
         );
     }
     return $out;
