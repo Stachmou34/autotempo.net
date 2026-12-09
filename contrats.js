@@ -50,64 +50,22 @@
   /** Nombre de lignes par état (pour les puces), sur la sélection de la recherche. */
   function parEtat(lignes) { var n = {}; lignes.forEach(function (l) { n[l.etat] = (n[l.etat] || 0) + 1; }); return n; }
 
-  /** Arrondi au centime comme PHP round() : demi-centime arrondi loin de zéro, erreurs binaires corrigées (1,005 → 1,01). */
-  function centimes(v) {
-    var a = Math.round(Number((Math.abs(v) * 100).toPrecision(15))) / 100;
-    return v < 0 ? -a : a;
-  }
   /**
-   * Détail du calcul de la rétro d'une ligne, pas à pas, avec la formule du bordereau (calculs.php, retroDetail) et les montants
-   * bruts de la ligne (l.calc) :
-   *   cas général   : commission RC DR = réglé − prime escomptée − marge − honoraires du règlement − assistance − PJ ;
-   *                   le réglé compte 0 si le règlement est annulé ou remboursé ; honoraires = 0 ;
-   *   marque blanche : commission RC DR = (prix de vente − 1 € si camion − prime escomptée) × 47,64 % ;
-   *                   honoraires = honoraires marque blanche ; l'état du règlement n'entre pas dans le calcul.
-   * Chaque part est ramenée à 0 si elle est négative. Renvoie { mb, formule, lignes: [{ op, lib, v, cls }], rcdr, hono, ecart } :
-   * ecart = true si le recalcul ne retrouve pas au centime la rétro de la liste (les montants de la liste restent la référence).
+   * Détail de la rétro d'une ligne : les colonnes de l'ancien bordereau, avec ses montants (calculs.php, retroDetail),
+   * Banque, PV client, Rétro RC DR, Rétro Honoraires, Total rétro.
    */
   function detailRetro(l) {
-    var c = l.calc || {}, L = [], rcdr, hono, brut;
-    var pa = c.pa || 0, marge = c.marge || 0, honoR = c.hono || 0, pv = pa + marge + honoR;
-    var annule = l.etat === 'A' || l.etat === 'R', nomEtat = l.etat === 'A' ? 'annulé' : 'remboursé';
-    var ligne = function (op, lib, v, cls) { L.push({ op: op, lib: lib, v: v, cls: cls || '' }); };
-    var note = function (lib) { L.push({ op: '', lib: lib, v: null, cls: 'note' }); };
-    var mb = +l.mb === 1;
-    if (mb) {
-      ligne('', 'Prix de vente', pv);
-      if (c.cam) { ligne('−', 'Règle camion' + (l.cat ? ' (' + l.cat + ')' : ''), 1); }
-      ligne('−', 'Prime escomptée', pa);
-      brut = (c.cam ? pv - 1 : pv) - pa;
-      ligne('=', 'Marge brute', brut, 'sous');
-      brut = centimes(brut * 0.4764);
-      rcdr = Math.max(0, brut);
-      ligne('×', 'Commission RC DR (47,64 %)', rcdr, 'res');
-      if (brut < 0) { note('Résultat négatif (−' + (-brut).toFixed(2).replace('.', ',') + ' €), ramené à 0 €.'); }
-      hono = Math.max(0, centimes(c.lb2 || 0));
-      ligne('+', 'Honoraires marque blanche', hono);
-      ligne('=', 'Rétro', rcdr + hono, 'tot');
-      if (annule) { note('Règlement ' + nomEtat + ' : en marque blanche, l\'état n\'entre pas dans le calcul.'); }
-    } else {
-      var regle = annule ? 0 : (c.regle || 0);
-      ligne('', annule ? 'Réglé (compté 0 €, règlement ' + nomEtat + ')' : 'Réglé (banque)', regle);
-      ligne('−', 'Prime escomptée', pa);
-      ligne('−', 'Marge', marge);
-      if (honoR) { ligne('−', 'Honoraires du règlement', honoR); }
-      if (c.ass) { ligne('−', 'Assistance', c.ass); }
-      if (c.pj) { ligne('−', 'Protection juridique', c.pj); }
-      brut = centimes(regle - pv - (c.ass || 0) - (c.pj || 0));
-      rcdr = Math.max(0, brut); hono = 0;
-      ligne('=', 'Rétro (commission RC DR)', rcdr, 'tot');
-      if (brut < 0) { note('Résultat négatif (−' + (-brut).toFixed(2).replace('.', ',') + ' €), ramené à 0 €.'); }
-    }
-    var ecart = Math.abs(rcdr - (l.rcdr || 0)) > 0.004 || Math.abs(hono - (l.hono || 0)) > 0.004;
-    return {
-      mb: mb, lignes: L, rcdr: rcdr, hono: hono, ecart: ecart,
-      formule: mb ? '(prix de vente − prime) × 47,64 % + honoraires' : 'réglé − prime − marge − honoraires − assistance − PJ'
-    };
+    return [
+      { lib: 'Banque', v: l.banque, cls: l.banque <= 0 ? 'zero' : '' },
+      { lib: 'PV client', v: l.pvc, cls: '' },
+      { lib: 'Rétro RC DR', v: l.rcdr, cls: '' },
+      { lib: 'Rétro Honoraires', v: l.hono, cls: '' },
+      { lib: 'Total rétro', v: Math.round(retro(l) * 100) / 100, cls: 'tot' }
+    ];
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { norm: norm, filtrer: filtrer, trier: trier, totaux: totaux, parEtat: parEtat, centimes: centimes, detailRetro: detailRetro, ETATS: ETATS };
+    module.exports = { norm: norm, filtrer: filtrer, trier: trier, totaux: totaux, parEtat: parEtat, detailRetro: detailRetro, ETATS: ETATS };
   }
   if (typeof document === 'undefined' || !root.CONTRATS) { return; }
 
@@ -166,17 +124,12 @@
     if (ex) { ex.href = D.export + '&etat=' + encodeURIComponent(etat) + '&q=' + encodeURIComponent(q) + '&tri=' + encodeURIComponent(tri); }
   }
 
-  // ── Détail de la rétro : bulle au survol d'un contrat (souris, clavier) et bloc dans la fiche ──
-  function htmlDetail(d) {
-    var h = '<div class="rt-formule">' + esc(d.formule) + '</div>';
-    d.lignes.forEach(function (x) {
-      h += x.cls === 'note' ? '<div class="rt-note">' + esc(x.lib) + '</div>'
-        : '<div class="rt-l ' + x.cls + '"><span class="rt-op">' + x.op + '</span><span>' + esc(x.lib) + '</span><b>' + euros(x.v) + '</b></div>';
-    });
-    if (d.ecart) { h += '<div class="rt-note">Le recalcul ne retombe pas au centime : la liste affiche la rétro enregistrée.</div>'; }
+  // ── Détail de la rétro (colonnes de l'ancien bordereau) : bulle au survol d'un contrat (souris, clavier) et bloc dans la fiche ──
+  function htmlDetail(l) {
+    var h = '';
+    detailRetro(l).forEach(function (x) { h += '<div class="rt-l ' + x.cls + '"><span>' + esc(x.lib) + '</span><b>' + euros(x.v) + '</b></div>'; });
     return h;
   }
-  function titreDetail(d) { return d.mb ? 'Marque blanche' : 'Cas général'; }
   var bulle = null, bulleTr = null, bulleCible = null, bulleMin = null;
   var pointeur = !!(root.matchMedia && root.matchMedia('(hover: hover) and (pointer: fine)').matches);
   function montrerBulle(tr) {
@@ -187,8 +140,7 @@
       bulle.className = 'rt-bulle'; bulle.id = 'rtBulle'; bulle.setAttribute('role', 'tooltip');
       document.body.appendChild(bulle);
     }
-    var d = detailRetro(l);
-    bulle.innerHTML = '<div class="rt-titre">Calcul de la rétro<span>' + titreDetail(d) + '</span></div>' + htmlDetail(d);
+    bulle.innerHTML = '<div class="rt-titre">Détail de la rétro<span>' + esc(l.nc) + '</span></div>' + htmlDetail(l);
     if (bulleTr && bulleTr !== tr) { bulleTr.removeAttribute('aria-describedby'); }
     bulleTr = tr; tr.setAttribute('aria-describedby', 'rtBulle');
     // Juste sous la ligne, alignée à droite sur le montant de la rétro ; au-dessus de la ligne s'il n'y a pas la place en bas de l'écran.
@@ -210,9 +162,8 @@
   function ligneFiche(lib, val) { return val === '' || val === null || val === undefined ? '' : '<dt>' + esc(lib) + '</dt><dd>' + val + '</dd>'; }
   function ouvrir(l) {
     var tel = function (n) { return n ? '<a href="tel:' + esc(String(n).replace(/[^0-9+]/g, '')) + '">' + esc(n) + '</a>' : ''; };
-    var d = detailRetro(l);
     var b = '<div class="fiche-total"><span>Rétro totale</span><b>' + euros(retro(l)) + '</b></div>'
-      + '<div class="rt-fiche"><div class="rt-titre">Détail du calcul<span>' + titreDetail(d) + '</span></div>' + htmlDetail(d) + '</div>';
+      + '<div class="rt-fiche"><div class="rt-titre">Détail de la rétro</div>' + htmlDetail(l) + '</div>';
     var actions = (l.mobile || l.tel ? '<a class="btn" href="tel:' + esc(String(l.mobile || l.tel).replace(/[^0-9+]/g, '')) + '">Appeler</a>' : '')
       + (l.mail ? '<a class="btn btn-sec" href="mailto:' + esc(l.mail) + '">Écrire</a>' : '');
     if (actions) { b += '<div class="fiche-actions">' + actions + '</div>'; }
@@ -223,7 +174,7 @@
       + ligneFiche('Formule', esc(l.formule)) + ligneFiche('Type', esc(l.type)) + ligneFiche('Durée', l.duree ? esc(l.duree) + ' j' : '')
       + ligneFiche('Demandé le', date(l.dd) + (heure(l.dd) ? ' à ' + heure(l.dd) : '')) + ligneFiche('Effet', date(l.de)) + ligneFiche('Fin', date(l.df)) + '</dl>';
     b += '<h3>Règlement</h3><dl>' + ligneFiche('État', badge(l.etat)) + ligneFiche('Réglé le', date(l.dr)) + ligneFiche('Réglé (banque)', euros(l.banque))
-      + ligneFiche('Prix client', euros(l.pvc)) + ligneFiche('Prime escomptée', euros(l.pa)) + ligneFiche('Marge', euros(l.marge))
+      + ligneFiche('PV client', euros(l.pvc)) + ligneFiche('Prime escomptée', euros(l.pa)) + ligneFiche('Marge', euros(l.marge))
       + ligneFiche('Honoraires du règlement', euros(l.honoR)) + ligneFiche('Info', esc(l.info)) + '</dl>';
     if (l.note) { b += '<h3>Note</h3><p style="white-space:pre-line;font-size:14px;margin:0">' + esc(l.note) + '</p>'; }
     b += '<h3>Références</h3><dl>' + ligneFiche('ID garantie', esc(l.gid)) + ligneFiche('ID règlement', esc(l.rid)) + '</dl>';

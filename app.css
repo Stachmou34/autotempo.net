@@ -141,24 +141,19 @@ html.fiche-ouverte .fiche{transform:none;visibility:visible} html.fiche-ouverte 
 .fiche-total b{font-size:22px;color:var(--bleu)}
 .fiche-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 
-/* ── Détail de la rétro (bulle au survol d'un contrat, bloc de la fiche) ── */
-.rt-bulle{position:fixed;left:0;top:0;z-index:70;width:360px;max-width:calc(100vw - 16px);background:#fff;border:1px solid var(--trait);border-radius:12px;
-  box-shadow:0 14px 36px rgba(16,24,40,.16),0 2px 6px rgba(16,24,40,.06);padding:12px 14px 10px;font-size:13px;line-height:1.4;pointer-events:none;
+/* ── Détail de la rétro (bulle au survol d'un contrat, bloc de la fiche) : colonnes de l'ancien bordereau ── */
+.rt-bulle{position:fixed;left:0;top:0;z-index:70;width:270px;max-width:calc(100vw - 16px);background:#fff;border:1px solid var(--trait);border-radius:12px;
+  box-shadow:0 14px 36px rgba(16,24,40,.16),0 2px 6px rgba(16,24,40,.06);padding:11px 14px 9px;font-size:13.5px;line-height:1.4;pointer-events:none;
   opacity:0;visibility:hidden;transform:translateY(-3px);transition:opacity .12s,transform .12s,visibility 0s .12s}
 .rt-bulle.on{opacity:1;visibility:visible;transform:none;transition:opacity .12s,transform .12s}
-.rt-titre{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-weight:700;font-size:13.5px}
-.rt-titre span{font-weight:600;font-size:11.5px;color:var(--muet);text-transform:uppercase;letter-spacing:.05em}
-.rt-formule{color:var(--muet);font-size:12px;margin:1px 0 8px}
-.rt-l{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:2px 0;color:var(--encre2)}
-.rt-l .rt-op{color:var(--muet);text-align:center;font-weight:600}
-.rt-l b{font-weight:550;color:var(--encre);font-variant-numeric:tabular-nums;white-space:nowrap}
-.rt-l.sous,.rt-l.res{border-top:1px dashed var(--trait);margin-top:3px;padding-top:5px}
-.rt-l.res b{font-weight:650}
+.rt-titre{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-weight:700;font-size:13.5px;margin-bottom:6px}
+.rt-titre span{font-weight:500;font-size:12.5px;color:var(--muet)}
+.rt-l{display:flex;justify-content:space-between;gap:14px;padding:3px 0;color:var(--encre2)}
+.rt-l b{font-weight:600;color:var(--encre);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rt-l.zero b{color:var(--rouge)}
 .rt-l.tot{border-top:1.5px solid var(--encre);margin-top:5px;padding-top:6px;color:var(--encre);font-weight:650}
-.rt-l.tot b{font-weight:750;color:var(--bleu);font-size:14px}
-.rt-note{margin-top:7px;padding:6px 8px;border-radius:8px;background:#fff7ea;color:var(--orange);font-size:12px}
-.rt-fiche{margin-top:12px;padding:12px 14px 10px;border:1px solid var(--trait2);border-radius:12px;font-size:13.5px}
-.rt-fiche .rt-l{padding:3px 0}
+.rt-l.tot b{font-weight:750;color:var(--bleu);font-size:14.5px}
+.rt-fiche{margin-top:12px;padding:12px 14px 10px;border:1px solid var(--trait2);border-radius:12px;font-size:14px}
 @media (hover:hover) and (pointer:fine){
   .lc-table .rt-m{text-decoration:underline dotted var(--muet);text-decoration-thickness:1px;text-underline-offset:4px}
   .lc-table tbody tr:hover .rt-m{text-decoration-color:var(--bleu)}
