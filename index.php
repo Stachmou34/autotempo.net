@@ -2533,6 +2533,18 @@ if ($vue === 'clics') {
         elseif (($diag = clicsDiagChemin($ch)) !== 'ok') { $msgChemin = $ch . ' : ' . $diag . '. Utilisez plutôt la lecture par jlassure.com.'; }
         else { $reg['chemin'] = $ch; if (clicsEcrireReglages($reg)) { header('Location: ?vue=clics'); exit; } $msgChemin = 'Impossible d\'enregistrer le réglage (' . clicsReglage() . ').'; }
     }
+    if (isset($_POST['clics_depuis_ok'])) { // début de l'analyse
+        if (!jetonOk()) { $msgChemin = 'Session expirée, réessayez.'; }
+        else {
+            $d = isset($_POST['clics_tout']) ? 'tout' : trim((string) (isset($_POST['clics_depuis']) ? $_POST['clics_depuis'] : ''));
+            if ($d !== 'tout' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) { $msgChemin = 'Date invalide.'; }
+            else {
+                $reg['depuis'] = $d;
+                if (clicsEcrireReglages($reg)) { header('Location: ?' . http_build_query(array_merge(array('vue' => 'clics'), $_GET))); exit; }
+                $msgChemin = 'Impossible d\'enregistrer le réglage (' . clicsReglage() . ').';
+            }
+        }
+    }
     if (isset($_POST['clics_liens_ok'])) { // vos liens, cochés dans l'onglet
         if (!jetonOk()) { $msgChemin = 'Session expirée, réessayez.'; }
         else {
@@ -2563,7 +2575,10 @@ if ($vue === 'clics') {
     }
     $fenetres = array(1 => '1 h', 6 => '6 h', 24 => '24 h', 72 => '3 jours');
     $fenH = (isset($_GET['fen']) && isset($fenetres[(int) $_GET['fen']])) ? (int) $_GET['fen'] : 24;
-    $src = clicsSource($date_deb, $date_fin);
+    // Période analysée : la période choisie, mais pas avant le début de l'analyse.
+    $depuis = clicsDepuis();
+    $clDeb = ($depuis !== '' && $depuis > $date_deb) ? $depuis : $date_deb;
+    $src = clicsSource($clDeb, $date_fin);
     $hm = function ($t) { return date('d/m', $t) . ' ' . date('H:i', $t); };
     $duree = function ($s) {
         if ($s === null) { return '—'; }
@@ -2572,11 +2587,19 @@ if ($vue === 'clics') {
         return round($s / 86400, 1) . ' j';
     };
     $pc = function ($a, $b) { return $b ? number_format($a / $b * 100, $a / $b < 0.1 ? 1 : 0, ',', ' ') . ' %' : '—'; };
-    echo '<div class="cl-tete"><div class="muted cl-intro">Clics sur les liens des partenaires de jlassure.com, demandés du ' . dateFr($date_deb) . ' au ' . dateFr($date_fin)
+    echo '<div class="cl-tete"><div class="muted cl-intro">Clics sur les liens des partenaires de jlassure.com du ' . dateFr($clDeb) . ' au ' . dateFr($date_fin)
        . ', rapprochés des contrats signés depuis la même adresse IP dans les ';
     echo '<form method="get" class="cl-fen"><input type="hidden" name="vue" value="clics"><select name="fen" onchange="this.form.submit()" aria-label="Fenêtre">';
     foreach ($fenetres as $k => $l) { echo '<option value="' . $k . '"' . ($k === $fenH ? ' selected' : '') . '>' . $l . '</option>'; }
-    echo '</select><noscript><button class="btn btn-sec">OK</button></noscript></form> qui suivent le clic.</div></div>';
+    echo '</select><noscript><button class="btn btn-sec">OK</button></noscript></form> qui suivent le clic.</div>';
+    echo '<details class="cl-depuis"><summary>' . ($depuis !== '' ? 'Analyse à partir du <b>' . dateFr($depuis) . '</b>' : 'Analyse sur <b>tout l\'historique</b>') . ' <span class="muted">(modifier)</span></summary>'
+       . '<form method="post" class="cl-form"><input type="hidden" name="csrf" value="' . h(jeton()) . '"><input type="hidden" name="clics_depuis_ok" value="1">'
+       . '<label>Ne prendre les clics qu\'à partir du<input class="champ" type="date" name="clics_depuis" value="' . h($depuis !== '' ? $depuis : CLICS_DEPUIS_DEFAUT) . '"></label>'
+       . '<button type="submit" class="btn">Enregistrer</button><button type="submit" name="clics_tout" value="1" class="btn btn-sec">Tout l\'historique</button></form></details></div>';
+    if ($clDeb > $date_fin) {
+        echo '<div class="box"><p>La période choisie se termine avant le début de l\'analyse (' . dateFr($depuis) . '). Choisissez « Semaine », « Mois » ou « Année » en haut.</p></div>';
+        echo '</main></div></div></body></html>'; exit;
+    }
 
     if ($src['chemin'] === '') {
         $urlReg = !empty($reg['url']) ? $reg['url'] : CLICS_URL_DEFAUT;
@@ -2605,7 +2628,7 @@ if ($vue === 'clics') {
         echo '</main></div></div></body></html>'; exit;
     }
 
-    $lu = clicsLire($src['chemin'], $date_deb, $date_fin);
+    $lu = clicsLire($src['chemin'], $clDeb, $date_fin);
     $clics = $lu['clics'];
     $sch = signatureSchema($pdo);
     $reliees = array(); $apNoms = array(); $decalage = 0; $partagees = array();
@@ -2636,11 +2659,11 @@ if ($vue === 'clics') {
     if ($idsUsed) {
         $in = implode(',', array_fill(0, count($idsUsed), '?'));
         $st = $pdo->prepare("SELECT COUNT(*) FROM jl_garantie WHERE id_app IN ($in) AND num_contrat <> '' AND DATE(date_demande) BETWEEN ? AND ?");
-        $p = $idsUsed; $p[] = $date_deb; $p[] = $date_fin; $st->execute($p); $totVos = (int) $st->fetchColumn();
+        $p = $idsUsed; $p[] = $clDeb; $p[] = $date_fin; $st->execute($p); $totVos = (int) $st->fetchColumn();
     }
     $vosPeriode = 0; $faceConc = 0;
     foreach ($vosContrats as $s) {
-        $d = substr($s['dd'], 0, 10); if ($d >= $date_deb && $d <= $date_fin) { $vosPeriode++; }
+        $d = substr($s['dd'], 0, 10); if ($d >= $clDeb && $d <= $date_fin) { $vosPeriode++; }
         if ($aVous) { foreach ($s['parcours'] as $i) { if (!isset($aVous[$clics[$i]['app']])) { $faceConc++; break; } } } // seulement si vos liens sont cochés
     }
     $puce = function ($c) { return '<span class="cl-puce">' . h($c['app']) . ($c['pos'] !== '' ? ' <b>' . h($c['pos']) . '</b>' : '') . '<small>' . h($c['zone']) . '</small></span>'; };

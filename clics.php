@@ -382,6 +382,17 @@ function clicsIpPartagees($sigs) {
     return $out;
 }
 
+/**
+ * Début de l'analyse : les clics d'avant ne sont pas pris en compte (demandé : « à partir de cette semaine », lundi 7 décembre 2026).
+ * Modifiable dans l'onglet ; '' = tout l'historique.
+ */
+define('CLICS_DEPUIS_DEFAUT', '2026-12-07');
+function clicsDepuis() {
+    $r = clicsReglages();
+    if (!isset($r['depuis'])) { return CLICS_DEPUIS_DEFAUT; }
+    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $r['depuis']) ? $r['depuis'] : '';
+}
+
 /** Vos liens (noms tels que dans le fichier de clics), cochés dans l'onglet et gardés dans le réglage. */
 function clicsMesLiens() { $r = clicsReglages(); return !empty($r['liens']) ? array_values(array_filter(array_map('trim', explode('|', $r['liens'])), 'strlen')) : array(); }
 

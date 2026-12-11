@@ -277,4 +277,5 @@ html.fiche-ouverte .fiche{transform:none;visibility:visible} html.fiche-ouverte 
 .cl-coches label{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--trait);border-radius:999px;background:#fff;font-size:13px;font-weight:600;cursor:pointer}
 .cl-coches input{margin:0}
 .cl-vos-liens summary{cursor:pointer;font-size:14px} .cl-vos-liens[open] summary{margin-bottom:6px}
+.cl-depuis{font-size:13.5px;color:var(--encre2);margin:2px 0 6px} .cl-depuis summary{cursor:pointer}
 
