@@ -382,40 +382,24 @@ function clicsIpPartagees($sigs) {
     return $out;
 }
 
+/** Vos liens (noms tels que dans le fichier de clics), cochés dans l'onglet et gardés dans le réglage. */
+function clicsMesLiens() { $r = clicsReglages(); return !empty($r['liens']) ? array_values(array_filter(array_map('trim', explode('|', $r['liens'])), 'strlen')) : array(); }
+
 /**
- * Agrégats de l'onglet. Un visiteur (adresse IP) compte comme « a signé » pour un apporteur, une zone ou une position seulement
- * si un clic sur cet apporteur / zone / position fait partie des clics rapprochés de sa signature (dans la fenêtre).
- * Apporteur reconnu d'un lien : celui chez qui ont été signés au moins 60 % (et 3 au minimum) des contrats dont le dernier clic
- * était ce lien ; vos sociétés comptent ensemble (« à vous »). Pour un lien reconnu : visiteurs qui ont signé chez lui
- * (transformation) ou ailleurs (fuite).
+ * Agrégats de l'onglet. Un visiteur (adresse IP) compte comme « a signé » pour un lien, une zone ou une position seulement
+ * si un clic sur ce lien / zone / position fait partie des clics rapprochés de sa signature (dans la fenêtre).
+ * Pour chaque lien : « chez vous » (signé chez vos sociétés) et « ailleurs » (signé chez un autre apporteur JLASSURE),
+ * sans rien deviner : c'est l'apporteur du contrat signé qui compte. $mesLiens : les liens déclarés comme les vôtres.
  */
-function clicsAnalyse($clics, $reliees, $nous) {
-    $nousSet = array_flip($nous);
-    $vis = array(); // ip => array(clics (indices), apps, mobile)
+function clicsAnalyse($clics, $reliees, $nous, $mesLiens = array()) {
+    $nousSet = array_flip($nous); $mesSet = array_flip($mesLiens);
+    $vis = array(); // ip => array(clics (indices), apps)
     foreach ($clics as $i => $c) { $vis[$c['ip']]['clics'][] = $i; $vis[$c['ip']]['apps'][$c['app']] = 1; }
     $cle = function ($c, $dim) { return $c[$dim] === '' ? '—' : $c[$dim]; };
 
-    // Apporteur reconnu de chaque lien, d'après le dernier clic avant chaque signature.
-    $der = array();
-    foreach ($reliees as $s) {
-        $k = $s['dernier'];
-        if (!isset($der[$k])) { $der[$k] = array('n' => 0, 'nous' => 0, 'apps' => array()); }
-        $der[$k]['n']++; if ($s['nous']) { $der[$k]['nous']++; }
-        $der[$k]['apps'][$s['id_app']] = (isset($der[$k]['apps'][$s['id_app']]) ? $der[$k]['apps'][$s['id_app']] : 0) + 1;
-    }
-    $map = array();
-    foreach ($der as $k => $d) {
-        arsort($d['apps']); $id = key($d['apps']); $n = current($d['apps']);
-        if ($d['n'] >= 3 && $d['nous'] >= 0.6 * $d['n']) { $map[$k] = array('type' => 'vous', 'id' => 0, 'n' => $d['nous'], 'sur' => $d['n']); }
-        elseif ($d['n'] >= 3 && $n >= 0.6 * $d['n']) { $map[$k] = array('type' => 'app', 'id' => (int) $id, 'n' => $n, 'sur' => $d['n']); }
-    }
-    $chezLui = function ($k, $idApp) use ($map, $nousSet) {
-        if (!isset($map[$k])) { return null; }
-        return $map[$k]['type'] === 'vous' ? isset($nousSet[$idApp]) : ($map[$k]['id'] === (int) $idApp);
-    };
-
-    // Pour chaque signature : liens, zones, positions et appareil de son parcours.
+    // Pour chaque signature : liens, zones, positions et appareil de son parcours ; chez qui elle a été signée.
     $sig = array('app' => array(), 'zone' => array(), 'pos' => array(), 'appareil' => array());
+    $ailleursChez = array(); // lien => array(id_app => visiteurs)
     foreach ($reliees as $s) {
         $vu = array('app' => array(), 'zone' => array(), 'pos' => array());
         foreach ($s['parcours'] as $i) { $c = $clics[$i]; $vu['app'][$c['app']] = 1; $vu['zone'][$cle($c, 'zone')] = 1; $vu['pos'][$cle($c, 'pos')] = 1; }
@@ -424,11 +408,11 @@ function clicsAnalyse($clics, $reliees, $nous) {
             foreach ($ks as $k => $x) {
                 $sig[$dim][$k][$s['ip']]['tous'] = 1;
                 if ($s['nous']) { $sig[$dim][$k][$s['ip']]['nous'] = 1; }
-                if ($dim === 'app') { $e = $chezLui($k, $s['id_app']); if ($e === true) { $sig['app'][$k][$s['ip']]['ici'] = 1; } }
+                elseif ($dim === 'app') { $sig[$dim][$k][$s['ip']]['chez'][$s['id_app']] = 1; }
             }
         }
     }
-    $groupe = function ($dim) use ($clics, $vis, $sig, $cle, $map) {
+    $groupe = function ($dim) use ($clics, $vis, $sig, $cle, $mesSet) {
         $g = array();
         foreach ($clics as $i => $c) {
             $k = $dim === 'appareil' ? ($c['mobile'] ? 'mobile' : 'ordinateur') : $cle($c, $dim);
@@ -439,12 +423,16 @@ function clicsAnalyse($clics, $reliees, $nous) {
         foreach ($g as $k => $v) {
             $comp = 0; foreach ($v['ips'] as $ip => $x) { if (count($vis[$ip]['apps']) > 1) { $comp++; } }
             $sg = isset($sig[$dim][$k]) ? $sig[$dim][$k] : array();
-            $ici = 0; $nous = 0; foreach ($sg as $ip => $f) { if (isset($f['ici'])) { $ici++; } if (isset($f['nous'])) { $nous++; } }
+            $nous = 0; $chez = array();
+            foreach ($sg as $ip => $f) {
+                if (isset($f['nous'])) { $nous++; continue; } // a signé chez vous (même s'il a aussi signé ailleurs)
+                if (isset($f['chez'])) { foreach ($f['chez'] as $id => $x) { $chez[$id] = (isset($chez[$id]) ? $chez[$id] : 0) + 1; } }
+            }
+            arsort($chez);
             $p = array_keys($v['pos']); sort($p, SORT_NUMERIC);
             $g[$k] = array('clics' => $v['clics'], 'visiteurs' => count($v['ips']), 'compar' => $comp, 'positions' => $p,
-                           'signes' => count($sg), 'nous' => $nous, 'ici' => $ici, 'ailleurs' => count($sg) - $ici,
-                           'reconnu' => ($dim === 'app' && isset($map[$k])) ? $map[$k] : null);
-            $g[$k]['aVous'] = ($g[$k]['reconnu'] && $g[$k]['reconnu']['type'] === 'vous') ? 1 : 0;
+                           'signes' => count($sg), 'nous' => $nous, 'ailleurs' => count($sg) - $nous, 'chez' => $chez,
+                           'aVous' => ($dim === 'app' && isset($mesSet[$k])) ? 1 : 0);
         }
         uasort($g, function ($a, $b) { return $b['clics'] !== $a['clics'] ? $b['clics'] - $a['clics'] : $b['visiteurs'] - $a['visiteurs']; });
         return $g;
@@ -486,9 +474,10 @@ function clicsAnalyse($clics, $reliees, $nous) {
     $apps = $groupe('app');
     $faceConc = 0;
     foreach ($nousSig as $s) { foreach ($s['parcours'] as $i) { if (empty($apps[$clics[$i]['app']]['aVous'])) { $faceConc++; break; } } }
-    // Votre transformation : visiteurs de vos liens qui ont signé chez vous.
-    $visVous = 0; $iciVous = 0; $ipsVous = array(); $ipsIci = array();
-    foreach ($apps as $k => $v) { if ($v['aVous']) { foreach ($clics as $c) { if ($c['app'] === $k) { $ipsVous[$c['ip']] = 1; } } if (isset($sig['app'][$k])) { foreach ($sig['app'][$k] as $ip => $f) { if (isset($f['ici'])) { $ipsIci[$ip] = 1; } } } } }
+    // Transformation de vos liens : visiteurs de vos liens qui ont signé chez vous (après un clic sur un de vos liens).
+    $ipsVous = array(); $ipsIci = array();
+    foreach ($clics as $c) { if (isset($mesSet[$c['app']])) { $ipsVous[$c['ip']] = 1; } }
+    foreach ($mesLiens as $k) { if (isset($sig['app'][$k])) { foreach ($sig['app'][$k] as $ip => $f) { if (isset($f['nous'])) { $ipsIci[$ip] = 1; } } } }
     return array(
         'clics' => count($clics), 'visiteurs' => count($vis), 'comparateurs' => $comparateurs, 'mobile' => $mobile,
         'signes' => count($signeIp), 'contrats' => count($reliees), 'contratsNous' => count($nousSig), 'faceConc' => $faceConc,
