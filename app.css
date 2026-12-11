@@ -268,3 +268,8 @@ html.fiche-ouverte .fiche{transform:none;visibility:visible} html.fiche-ouverte 
 .cl-form label{display:block;flex:1 1 320px;max-width:560px;font-size:13px;color:var(--encre2)} .cl-form .champ{display:block;width:100%;margin-top:4px}
 .cl-plus{margin-top:14px;font-size:14px} .cl-plus summary{cursor:pointer;color:var(--encre2);font-weight:600}
 @media (max-width:700px){ .cl-parcours{min-width:0} .cl-puce{white-space:normal;flex-wrap:wrap} }
+@media (min-width:701px){ .cl-stats{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))} }
+.cl-barre{display:inline-block;width:120px;height:8px;border-radius:4px;background:var(--trait2);vertical-align:middle;overflow:hidden}
+.cl-barre i{display:block;height:100%;background:var(--bleu);border-radius:4px}
+@media (max-width:700px){ .cl-barre{width:60px} }
+

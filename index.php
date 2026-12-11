@@ -2596,10 +2596,13 @@ if ($vue === 'clics') {
     $lu = clicsLire($src['chemin'], $date_deb, $date_fin);
     $clics = $lu['clics'];
     $sch = signatureSchema($pdo);
-    $reliees = array(); $apNoms = array(); $decalage = 0;
+    $reliees = array(); $apNoms = array(); $decalage = 0; $partagees = array();
     if ($sch['ok'] && $clics) {
         $ips = array(); foreach ($clics as $c) { $ips[] = $c['ip']; }
         $sigs = clicsSignatures($pdo, $sch, array_values(array_unique($ips)), $clics[0]['t'] - CLICS_TOLERANCE - 3600, $clics[count($clics) - 1]['t'] + $fenH * 3600 + 3600);
+        // Adresses partagées (au moins 4 contrats de 3 clients différents) : on ne sait pas qui a signé, elles sont écartées.
+        $partagees = clicsIpPartagees($sigs);
+        if ($partagees) { $sigs = array_values(array_filter($sigs, function ($s) use ($partagees) { return !isset($partagees[$s['ip']]); })); }
         $decalage = clicsDecalage($clics, $sigs, $ids);
         if ($decalage) { foreach ($clics as $i => $c) { $clics[$i]['t'] += $decalage; } }
         $reliees = clicsRapprocher($clics, $sigs, $fenH * 3600, $ids);
@@ -2615,18 +2618,36 @@ if ($vue === 'clics') {
     $usedSet = array_flip($idsUsed);
     $vosContrats = array_values(array_filter($reliees, function ($s) use ($usedSet) { return isset($usedSet[$s['id_app']]); }));
     $aVous = array(); foreach ($A['apps'] as $k => $v) { if ($v['aVous']) { $aVous[$k] = 1; } }
+    // Vos contrats de la période (demandés du … au …) et part venue d'un clic ; contrats gagnés face à un concurrent cliqué.
+    $totVos = 0;
+    if ($idsUsed) {
+        $in = implode(',', array_fill(0, count($idsUsed), '?'));
+        $st = $pdo->prepare("SELECT COUNT(*) FROM jl_garantie WHERE id_app IN ($in) AND num_contrat <> '' AND DATE(date_demande) BETWEEN ? AND ?");
+        $p = $idsUsed; $p[] = $date_deb; $p[] = $date_fin; $st->execute($p); $totVos = (int) $st->fetchColumn();
+    }
+    $vosPeriode = 0; $faceConc = 0;
+    foreach ($vosContrats as $s) {
+        $d = substr($s['dd'], 0, 10); if ($d >= $date_deb && $d <= $date_fin) { $vosPeriode++; }
+        foreach ($s['parcours'] as $i) { if (!isset($aVous[$clics[$i]['app']])) { $faceConc++; break; } }
+    }
     $puce = function ($c) { return '<span class="cl-puce">' . h($c['app']) . ($c['pos'] !== '' ? ' <b>' . h($c['pos']) . '</b>' : '') . '<small>' . h($c['zone']) . '</small></span>'; };
+    $nb = function ($v) { return number_format($v, 0, ',', ' '); };
+    $avecPc = function ($n, $sur) use ($nb, $pc) { return $nb($n) . ' <span class="muted">(' . $pc($n, $sur) . ')</span>'; };
 
     if (!$clics) {
         echo '<div class="box"><p>Aucun clic sur cette période dans le fichier.</p></div>';
     } else {
         ?>
-        <div class="stats">
-            <div class="stat"><b><?php echo number_format($A['clics'], 0, ',', ' '); ?></b><span>Clics vers les partenaires</span></div>
-            <div class="stat"><b><?php echo number_format($A['visiteurs'], 0, ',', ' '); ?></b><span>Visiteurs (adresses IP) · <?php echo number_format($A['comparateurs'], 0, ',', ' '); ?> comparent plusieurs apporteurs</span></div>
-            <div class="stat"><b><?php echo $sch['ok'] ? number_format($A['signes'], 0, ',', ' ') : '—'; ?></b><span>Visiteurs qui ont signé un contrat (<?php echo $sch['ok'] ? $pc($A['signes'], $A['visiteurs']) : 'signatures non reliées'; ?>), tous apporteurs</span></div>
-            <div class="stat hl"><b><?php echo $sch['ok'] ? number_format(count($vosContrats), 0, ',', ' ') : '—'; ?></b><span>Contrats signés chez <?php echo $soc_filtre === 'TOUTES' ? 'vous' : h($soc_filtre); ?> après un clic</span></div>
-            <div class="stat"><b><?php echo $duree($A['delaiMedian']); ?></b><span>Délai médian entre le dernier clic et la signature</span></div>
+        <div class="stats cl-stats">
+            <div class="stat"><b><?php echo $nb($A['clics']); ?></b><span>Clics vers les partenaires · <?php echo $nb($A['visiteurs']); ?> visiteurs (adresses IP)</span></div>
+            <div class="stat"><b><?php echo $pc($A['comparateurs'], $A['visiteurs']); ?></b><span>des visiteurs comparent plusieurs apporteurs (<?php echo $nb($A['comparateurs']); ?>)</span></div>
+            <div class="stat"><b><?php echo $sch['ok'] ? $pc($A['signes'], $A['visiteurs']) : '—'; ?></b><span>des visiteurs signent un contrat, tous apporteurs (<?php echo $sch['ok'] ? $nb($A['signes']) : 'signatures non reliées'; ?>)</span></div>
+            <div class="stat hl"><b><?php echo $sch['ok'] ? $nb(count($vosContrats)) : '—'; ?></b><span>contrats <?php echo $soc_filtre === 'TOUTES' ? 'chez vous' : 'chez ' . h($soc_filtre); ?> après un clic<?php
+                if ($sch['ok'] && $totVos) { echo ' · ' . $pc($vosPeriode, $totVos) . ' de vos ' . $nb($totVos) . ' contrats de la période'; }
+                if ($sch['ok'] && $faceConc) { echo ' · ' . $nb($faceConc) . ' après avoir aussi cliqué un concurrent'; } ?></span></div>
+            <div class="stat hl"><b><?php echo ($sch['ok'] && $A['visVous']) ? $pc($A['iciVous'], $A['visVous']) : '—'; ?></b><span><?php echo ($sch['ok'] && $A['visVous'])
+                ? 'des visiteurs de vos liens signent chez vous (' . $nb($A['iciVous']) . ' sur ' . $nb($A['visVous']) . ')' : 'transformation de vos liens : pas encore reconnus'; ?></span></div>
+            <div class="stat"><b><?php echo $duree($A['delaiMedian']); ?></b><span>délai médian entre le dernier clic et la signature</span></div>
         </div>
         <?php if (!$sch['ok']): ?>
             <div class="box"><p class="no">Les clics ne peuvent pas encore être reliés aux contrats (<a href="?t=<?php echo h($sch['table']); ?>"><?php echo h($sch['table']); ?></a>) : <?php echo h(implode(' ; ', $sch['manque'])); ?>.</p>
@@ -2634,21 +2655,24 @@ if ($vue === 'clics') {
                 if ($sch['lien'] !== '' && $sch['exemples']) { echo ' · exemples de ' . h($sch['lien']) . ' : <code>' . h(implode(', ', $sch['exemples'])) . '</code>'; } ?>. Envoyez-moi ces informations pour que je les relie.</p></div>
         <?php endif; ?>
 
-        <div class="box cl-box"><h2>Par apporteur cliqué</h2>
-        <p class="muted cl-aide">« Ont signé » : visiteurs qui ont signé un contrat, chez n'importe quel apporteur, dans les <?php echo $fenetres[$fenH]; ?> après un de leurs clics. « Signé après un dernier clic ici » : le dernier lien cliqué avant la signature était celui de cet apporteur.</p>
-        <div style="overflow:auto"><table data-m="cartes" data-titre="1" data-fort="6">
-            <thead><tr><th>Apporteur cliqué</th><th>Position</th><th class="num">Clics</th><th class="num">Visiteurs</th><th class="num">Comparent</th><th class="num">Ont signé</th><th class="num">Signé après un dernier clic ici</th><th>Signé chez</th></tr></thead><tbody>
-            <?php foreach ($A['apps'] as $k => $v): ?>
+        <div class="box cl-box"><h2>Par lien cliqué</h2>
+        <p class="muted cl-aide">« Ont signé » : visiteurs dont un clic sur ce lien précède une signature (dans les <?php echo $fenetres[$fenH]; ?>), chez n'importe quel apporteur.
+            « Chez lui » : signé chez l'apporteur reconnu de ce lien (sa transformation) ; « Ailleurs » : signé chez un autre apporteur.
+            Un lien est reconnu quand 60 % au moins (3 contrats minimum) des contrats signés juste après un clic sur lui le sont chez le même apporteur.</p>
+        <div style="overflow:auto"><table data-m="cartes" data-titre="1" data-fort="7">
+            <thead><tr><th>Lien cliqué</th><th>Position</th><th class="num">Clics</th><th class="num">Visiteurs</th><th class="num">Comparent</th><th class="num">Ont signé</th><th class="num">Chez lui</th><th class="num">Ailleurs</th><th>Apporteur reconnu</th></tr></thead><tbody>
+            <?php foreach ($A['apps'] as $k => $v): $r = $v['reconnu']; ?>
                 <tr><td><b><?php echo h($k); ?></b><?php echo $v['aVous'] ? ' <span class="badge b-P">à vous</span>' : ''; ?></td>
                     <td><?php echo $v['positions'] ? h(implode(', ', $v['positions'])) : '—'; ?></td>
-                    <td class="num"><?php echo $v['clics']; ?></td><td class="num"><?php echo $v['visiteurs']; ?></td>
-                    <td class="num"><?php echo $v['compar']; ?></td>
-                    <td class="num"><?php echo $sch['ok'] ? $v['signes'] . ' <span class="muted">(' . $pc($v['signes'], $v['visiteurs']) . ')</span>' : '—'; ?></td>
-                    <td class="num"><?php echo $sch['ok'] ? $v['dernier'] : '—'; ?></td>
-                    <td><?php $t = array(); foreach (array_slice($v['chez'], 0, 3, true) as $id => $n) { $t[] = (isset($apMap[$id]) ? '<b>' . h($nomApp($id)) . '</b>' : h($nomApp($id))) . ' ' . $n; } echo $t ? implode(' · ', $t) : '<span class="muted">—</span>'; ?></td></tr>
+                    <td class="num"><?php echo $nb($v['clics']); ?></td><td class="num"><?php echo $nb($v['visiteurs']); ?></td>
+                    <td class="num"><?php echo $avecPc($v['compar'], $v['visiteurs']); ?></td>
+                    <td class="num"><?php echo $sch['ok'] ? $avecPc($v['signes'], $v['visiteurs']) : '—'; ?></td>
+                    <td class="num"><?php echo ($sch['ok'] && $r) ? '<b>' . $avecPc($v['ici'], $v['visiteurs']) . '</b>' : '—'; ?></td>
+                    <td class="num"><?php echo ($sch['ok'] && $r) ? $nb($v['ailleurs']) : '—'; ?></td>
+                    <td><?php if (!$sch['ok']) { echo '—'; } elseif (!$r) { echo '<span class="muted">pas assez de contrats</span>'; }
+                              else { echo ($r['type'] === 'vous' ? '<b>vos sociétés</b>' : h($nomApp($r['id']))) . ' <span class="muted">(' . $r['n'] . ' / ' . $r['sur'] . ')</span>'; } ?></td></tr>
             <?php endforeach; ?>
         </tbody></table></div>
-        <?php if ($sch['ok'] && !$aVous): ?><p class="muted cl-aide">Aucun apporteur du fichier n'est encore reconnu comme le vôtre (il faut au moins 3 contrats signés après un clic, dont 60 % chez vous).</p><?php endif; ?>
         </div>
 
         <?php if ($sch['ok']): ?>
@@ -2691,22 +2715,32 @@ if ($vue === 'clics') {
         <?php endif; /* sch ok */ ?>
 
         <div class="cl-grille">
-        <?php foreach (array('zones' => 'Par zone de la page', 'positions' => 'Par position dans le classement') as $cle => $titre):
+        <?php foreach (array('zones' => array('Par zone de la page', 'Zone'), 'positions' => array('Par position dans le classement', 'Position'), 'appareils' => array('Par appareil', 'Appareil')) as $cle => $tt):
             $g = $A[$cle];
             if ($cle === 'positions') { uksort($g, function ($a, $b) { return ($a === '—') - ($b === '—') ?: (int) $a - (int) $b; }); } ?>
-            <div class="box cl-box"><h2><?php echo $titre; ?></h2>
-            <table data-m="serree"><thead><tr><th><?php echo $cle === 'zones' ? 'Zone' : 'Position'; ?></th><th class="num">Clics</th><th class="num">Visiteurs</th><th class="num">Ont signé</th></tr></thead><tbody>
+            <div class="box cl-box"><h2><?php echo $tt[0]; ?></h2>
+            <table data-m="serree"><thead><tr><th><?php echo $tt[1]; ?></th><th class="num">Visiteurs</th><th class="num">Ont signé</th><th class="num">dont chez vous</th></tr></thead><tbody>
             <?php foreach ($g as $k => $v): ?>
-                <tr><td><?php echo h($k === '—' ? ($cle === 'zones' ? 'sans zone' : 'hors classement') : $k); ?></td><td class="num"><?php echo $v['clics']; ?></td><td class="num"><?php echo $v['visiteurs']; ?></td>
-                    <td class="num"><?php echo $sch['ok'] ? $v['signes'] . ' <span class="muted">(' . $pc($v['signes'], $v['visiteurs']) . ')</span>' : '—'; ?></td></tr>
+                <tr><td><?php echo h($k === '—' ? ($cle === 'zones' ? 'sans zone' : 'hors classement') : $k); ?><br><small class="muted"><?php echo $nb($v['clics']); ?> clic<?php echo $v['clics'] > 1 ? 's' : ''; ?></small></td>
+                    <td class="num"><?php echo $nb($v['visiteurs']); ?></td>
+                    <td class="num"><?php echo $sch['ok'] ? $avecPc($v['signes'], $v['visiteurs']) : '—'; ?></td>
+                    <td class="num"><?php echo $sch['ok'] ? $nb($v['nous']) : '—'; ?></td></tr>
             <?php endforeach; ?>
             </tbody></table></div>
         <?php endforeach; ?>
+            <?php if ($sch['ok']): ?>
+            <div class="box cl-box"><h2>Délai avant la signature</h2>
+            <table data-m="serree"><thead><tr><th>Après le dernier clic</th><th class="num">Contrats</th><th class="num">dont chez vous</th></tr></thead><tbody>
+            <?php foreach ($A['delaisT'] as $l => $v): if ($l === 'plus de 24 h' && $fenH <= 24) { continue; } ?>
+                <tr><td><?php echo h($l); ?></td><td class="num"><?php echo $avecPc($v['tous'], $A['contrats']); ?></td><td class="num"><?php echo $nb($v['nous']); ?></td></tr>
+            <?php endforeach; ?>
+            </tbody></table>
+            <p class="cl-aide muted">Si beaucoup de contrats tombent juste avant la limite, élargissez la fenêtre en haut de page.</p></div>
+            <?php endif; ?>
             <div class="box cl-box"><h2>D'où viennent les clics</h2>
             <table data-m="serree"><thead><tr><th>Page de jlassure.com</th><th class="num">Clics</th></tr></thead><tbody>
-            <?php foreach (array_slice($A['prov'], 0, 10, true) as $p => $n): ?><tr><td><?php echo h($p); ?></td><td class="num"><?php echo $n; ?> <span class="muted">(<?php echo $pc($n, $A['clics']); ?>)</span></td></tr><?php endforeach; ?>
-            </tbody></table>
-            <p class="cl-aide"><b><?php echo $pc($A['mobile'], $A['clics']); ?></b> des clics depuis un téléphone ou une tablette.</p></div>
+            <?php foreach (array_slice($A['prov'], 0, 10, true) as $p => $n): ?><tr><td><?php echo h($p); ?></td><td class="num"><?php echo $avecPc($n, $A['clics']); ?></td></tr><?php endforeach; ?>
+            </tbody></table></div>
             <div class="box cl-box"><h2>Heures des clics</h2>
             <?php $mx = max($A['heures']) ?: 1; echo '<div class="cl-heures">';
             foreach ($A['heures'] as $hh => $n) { echo '<div title="' . $hh . 'h : ' . $n . ' clic' . ($n > 1 ? 's' : '') . '"><i style="height:' . round($n / $mx * 100) . '%"></i><span>' . ($hh % 3 === 0 ? $hh . 'h' : '') . '</span></div>'; }
@@ -2714,16 +2748,37 @@ if ($vue === 'clics') {
             </div>
         </div>
 
+        <?php if (count($A['jours']) > 1): $mxJ = 1; foreach ($A['jours'] as $j) { $mxJ = max($mxJ, $j['clics']); } ?>
+        <div class="box cl-box"><h2><?php echo $A['parMois'] ? 'Mois par mois' : 'Jour par jour'; ?></h2>
+        <div style="overflow:auto"><table data-m="serree" class="cl-jours">
+            <thead><tr><th><?php echo $A['parMois'] ? 'Mois' : 'Jour'; ?></th><th>Clics</th><th class="num">Visiteurs</th><th class="num">Contrats après un clic</th><th class="num">dont chez vous</th></tr></thead><tbody>
+            <?php foreach (array_reverse($A['jours'], true) as $k => $j): ?>
+                <tr><td><?php echo $A['parMois'] ? h(substr($k, 5, 2) . '/' . substr($k, 0, 4)) : h(dateFr($k)); ?></td>
+                    <td><span class="cl-barre"><i style="width:<?php echo round($j['clics'] / $mxJ * 100); ?>%"></i></span> <?php echo $nb($j['clics']); ?></td>
+                    <td class="num"><?php echo $nb($j['visiteurs']); ?></td><td class="num"><?php echo $sch['ok'] ? $nb($j['contrats']) : '—'; ?></td><td class="num"><?php echo $sch['ok'] ? '<b>' . $nb($j['nous']) . '</b>' : '—'; ?></td></tr>
+            <?php endforeach; ?>
+        </tbody></table></div></div>
+        <?php endif; ?>
+
         <?php
         // Parcours des visiteurs qui ont comparé plusieurs apporteurs (les 40 plus récents) et leur issue.
         $issue = array(); foreach ($reliees as $s) { $issue[$s['ip']][] = $s; }
         $comp = array(); foreach ($A['vis'] as $ip => $v) { if (count($v['apps']) > 1) { $comp[$ip] = $v; } }
-        uasort($comp, function ($a, $b) use ($clics) { return $clics[end($b['clics'])]['t'] - $clics[end($a['clics'])]['t']; });
+        // Ceux qui ont signé d'abord (chez qui, après quels clics), puis les plus récents.
+        $ipsComp = array_keys($comp);
+        usort($ipsComp, function ($x, $y) use ($comp, $issue, $clics) {
+            $sx = isset($issue[$x]) ? 1 : 0; $sy = isset($issue[$y]) ? 1 : 0;
+            if ($sx !== $sy) { return $sy - $sx; }
+            return $clics[end($comp[$y]['clics'])]['t'] - $clics[end($comp[$x]['clics'])]['t'];
+        });
+        $tri = array(); foreach ($ipsComp as $ip) { $tri[$ip] = $comp[$ip]; } $comp = $tri;
+        $nbCompSig = 0; foreach ($comp as $ip => $v) { if (isset($issue[$ip])) { $nbCompSig++; } }
         if ($comp): ?>
-        <div class="box cl-box"><h2>Visiteurs qui comparent <span class="muted">(<?php echo count($comp); ?>)</span></h2>
+        <div class="box cl-box"><h2>Visiteurs qui comparent <span class="muted">(<?php echo count($comp); ?><?php echo $sch['ok'] ? ', dont ' . $nbCompSig . ' ont signé' : ''; ?>)</span></h2>
+        <p class="muted cl-aide">Les 30 premiers : ceux qui ont signé d'abord, puis les plus récents.</p>
         <div style="overflow:auto"><table data-m="cartes" data-titre="1" data-large="2,3">
             <thead><tr><th>Clics</th><th>Parcours</th><th>Issue</th></tr></thead><tbody>
-            <?php foreach (array_slice($comp, 0, 40, true) as $ip => $v): $c0 = $clics[$v['clics'][0]]; $c1 = $clics[end($v['clics'])]; ?>
+            <?php foreach (array_slice($comp, 0, 30, true) as $ip => $v): $c0 = $clics[$v['clics'][0]]; $c1 = $clics[end($v['clics'])]; ?>
                 <tr><td><?php echo $hm($c0['t']) . ($c1['t'] - $c0['t'] >= 60 ? ' → ' . date('H:i', $c1['t']) : ''); ?><br><small class="muted"><?php echo h($ip); ?></small></td>
                     <td class="cl-parcours"><?php foreach ($v['clics'] as $i) { echo $puce($clics[$i]); } ?></td>
                     <td><?php if (!$sch['ok']) { echo '—'; } elseif (isset($issue[$ip])) { $t = array(); foreach ($issue[$ip] as $s) { $t[] = 'signé chez <b>' . h($nomApp($s['id_app'])) . '</b>'; } echo implode('<br>', $t); } else { echo '<span class="muted">pas de contrat retrouvé</span>'; } ?></td></tr>
@@ -2734,6 +2789,8 @@ if ($vue === 'clics') {
     echo '<p class="tools">' . (strpos($src['origine'], 'http') === 0 ? 'Clics lus par <code>' . h($src['origine']) . '</code>' : 'Fichier <code>' . h($src['origine']) . '</code>') . ' · ' . number_format($lu['total'], 0, ',', ' ') . ' lignes'
        . ($lu['dernier'] !== '' ? ', dernier clic le ' . h(dateFr(substr($lu['dernier'], 0, 10)) . ' à ' . substr($lu['dernier'], 11, 5)) : '')
        . ($lu['ignorees'] ? ' · ' . $lu['ignorees'] . ' ligne(s) illisible(s) ignorée(s)' : '')
+       . ($lu['robots'] ? ' · ' . $lu['robots'] . ' clic(s) de robots écarté(s)' : '')
+       . ($partagees ? ' · ' . count($partagees) . ' adresse(s) IP partagée(s) (' . array_sum($partagees) . ' contrats de clients différents) écartée(s) du rapprochement' : '')
        . ($sch['ok'] ? ' · signatures : <a href="?t=' . h($sch['table']) . '">' . h($sch['table']) . '</a>.' . h($sch['ip']) . ' (IP), .' . h($sch['date']) . ' (date' . ($sch['dateType'] === 'unix' ? ' en secondes' : '') . '), .' . h($sch['lien'])
            . ' → jl_garantie.' . h($sch['cible']) . ' (' . $sch['retrouvees'] . ' des ' . $sch['echantillon'] . ' dernières signatures retrouvées)' : '')
        . ($decalage ? ' · heures du fichier décalées de ' . ($decalage > 0 ? '+' : '−') . '1 h par rapport aux signatures (fuseau horaire) : corrigé automatiquement' : '')

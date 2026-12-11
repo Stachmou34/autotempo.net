@@ -152,14 +152,15 @@ function clicsLigne($ligne) {
     $c['ip'] = strtolower($c['ip']);
     $c['pos'] = ($c['pos'] === '' || $c['pos'] === '-') ? '' : $c['pos'];
     $c['mobile'] = preg_match('/Mobile|iPhone|iPad|Android/i', $c['ua']) ? 1 : 0;
+    $c['robot'] = preg_match('/(bot|crawler|spider)[\/;)]|bot\.htm|\+https?:\/\/|slurp|headlesschrome|python-|curl\/|wget|httpclient|go-http|java\/|facebookexternalhit|^$/i', $c['ua']) ? 1 : 0;
     return $c;
 }
 
 /** Clics du fichier dont le jour est entre $deb et $fin (AAAA-MM-JJ), dans l'ordre du fichier, et nombre de lignes ignorées. */
 function clicsLire($chemin, $deb, $fin) {
-    $out = array(); $ignorees = 0; $total = 0; $dernier = ''; $meta = null;
+    $out = array(); $ignorees = 0; $robots = 0; $total = 0; $dernier = ''; $meta = null;
     $h = @fopen($chemin, 'r');
-    if (!$h) { return array('clics' => array(), 'ignorees' => 0, 'total' => 0, 'dernier' => ''); }
+    if (!$h) { return array('clics' => array(), 'ignorees' => 0, 'robots' => 0, 'total' => 0, 'dernier' => ''); }
     while (($l = fgets($h)) !== false) {
         if (trim($l) === '') { continue; }
         if (preg_match('/^# total=(\d+) dernier=(.*)$/', trim($l), $m)) { $meta = array((int) $m[1], trim($m[2])); continue; }
@@ -170,12 +171,13 @@ function clicsLire($chemin, $deb, $fin) {
         if ($j < $deb || $j > $fin) { continue; }
         $c = clicsLigne($l);
         if ($c === null) { $ignorees++; continue; }
+        if ($c['robot']) { $robots++; continue; } // robots d'indexation, outils automatiques : pas des visiteurs
         $out[] = $c;
     }
     fclose($h);
     if ($meta) { $total = $meta[0]; $dernier = $meta[1]; } // fichier venu de jlassure.com : chiffres du fichier complet
     usort($out, function ($a, $b) { return $a['t'] - $b['t']; });
-    return array('clics' => $out, 'ignorees' => $ignorees, 'total' => $total, 'dernier' => $dernier);
+    return array('clics' => $out, 'ignorees' => $ignorees, 'robots' => $robots, 'total' => $total, 'dernier' => $dernier);
 }
 
 /** Colonnes d'une table : array(nom => type) (MySQL ; SQLite pour les tests). Tableau vide si la table n'existe pas. */
@@ -338,18 +340,28 @@ function clicsRapprocher($clics, $signatures, $fenetre, $nous) {
 }
 
 /**
- * Contrôle du fuseau horaire : si le fichier de clics n'est pas écrit à la même heure que le site (une heure d'écart), on le voit
- * aux rapprochements faits dans l'heure. Renvoie le décalage à ajouter aux clics (-3600, 0 ou 3600 s) : celui qui relie nettement
- * le plus de signatures (au moins 50 % et 5 de plus que sans décalage), sinon 0.
+ * Contrôle du fuseau horaire : renvoie le décalage à ajouter aux heures du fichier de clics (-3600, 0 ou 3600 s).
+ * Le fichier est en avance d'une heure si beaucoup de signatures ont des clics de la même IP juste APRÈS elles (dans l'heure)
+ * et aucun avant ; il est en retard d'une heure si presque aucune signature ne suit son dernier clic de moins d'une heure
+ * alors que beaucoup le suivent d'une à trois heures (on signe en général dans les minutes qui suivent le clic).
  */
 function clicsDecalage($clics, $sigs, $nous) {
-    $n0 = count(clicsRapprocher($clics, $sigs, 3600, $nous)); $meilleur = 0; $nMax = $n0;
-    foreach (array(-3600, 3600) as $d) {
-        $c2 = $clics; foreach ($c2 as $i => $c) { $c2[$i]['t'] += $d; }
-        $n = count(clicsRapprocher($c2, $sigs, 3600, $nous));
-        if ($n >= max(1.5 * $n0, $n0 + 5) && $n > $nMax) { $meilleur = $d; $nMax = $n; }
+    $parIp = array(); foreach ($clics as $c) { $parIp[$c['ip']][] = $c['t']; }
+    $avant = 0; $apresSeul = 0; $court = 0; $long = 0;
+    foreach ($sigs as $s) {
+        if (!isset($parIp[$s['ip']])) { continue; }
+        $delai = null; $apres = false;
+        foreach ($parIp[$s['ip']] as $t) {
+            $d = $s['t'] - $t;
+            if ($d >= -CLICS_TOLERANCE && $d <= 3 * 3600) { if ($delai === null || $d < $delai) { $delai = $d; } }
+            elseif ($d < -CLICS_TOLERANCE && $d >= -3600 - CLICS_TOLERANCE) { $apres = true; }
+        }
+        if ($delai !== null && $delai <= 3600) { $avant++; } elseif ($apres) { $apresSeul++; }
+        if ($delai !== null) { if ($delai < 3300) { $court++; } elseif ($delai >= 3900 && $delai < 10500) { $long++; } }
     }
-    return $meilleur;
+    if ($apresSeul >= 5 && $apresSeul >= 0.25 * $avant) { return -3600; } // à l'heure : quasiment jamais de clic juste après une signature sans clic avant
+    if ($long >= 10 && $court <= 0.1 * $long) { return 3600; }
+    return 0;
 }
 
 /** Médiane d'une liste de nombres (null si vide). */
@@ -360,47 +372,105 @@ function clicsMediane($v) {
 }
 
 /**
- * Agrégats de l'onglet : par apporteur cliqué, zone, position, provenance, appareil, heure ; visiteurs ; parcours.
- * $reliees : sortie de clicsRapprocher. $apNoms : id_app => nom affiché.
+ * Adresses IP partagées (box d'entreprise, agence, réseau public) : au moins 4 contrats de 3 clients différents ou plus.
+ * Leurs signatures ne sont pas rapprochées des clics : on ne saurait pas quel visiteur a signé. Renvoie array(ip => nb contrats).
+ */
+function clicsIpPartagees($sigs) {
+    $par = array(); $out = array();
+    foreach ($sigs as $s) { $par[$s['ip']]['g'][$s['gid']] = 1; $par[$s['ip']]['c'][strtolower(trim($s['client']))] = 1; }
+    foreach ($par as $ip => $p) { if (count($p['g']) >= 4 && count($p['c']) >= 3) { $out[$ip] = count($p['g']); } }
+    return $out;
+}
+
+/**
+ * Agrégats de l'onglet. Un visiteur (adresse IP) compte comme « a signé » pour un apporteur, une zone ou une position seulement
+ * si un clic sur cet apporteur / zone / position fait partie des clics rapprochés de sa signature (dans la fenêtre).
+ * Apporteur reconnu d'un lien : celui chez qui ont été signés au moins 60 % (et 3 au minimum) des contrats dont le dernier clic
+ * était ce lien ; vos sociétés comptent ensemble (« à vous »). Pour un lien reconnu : visiteurs qui ont signé chez lui
+ * (transformation) ou ailleurs (fuite).
  */
 function clicsAnalyse($clics, $reliees, $nous) {
     $nousSet = array_flip($nous);
-    $vis = array(); // ip => array(clics (indices), apps)
+    $vis = array(); // ip => array(clics (indices), apps, mobile)
     foreach ($clics as $i => $c) { $vis[$c['ip']]['clics'][] = $i; $vis[$c['ip']]['apps'][$c['app']] = 1; }
-    $signeIp = array(); $signeNousIp = array();
-    foreach ($reliees as $s) { $signeIp[$s['ip']] = 1; if ($s['nous']) { $signeNousIp[$s['ip']] = 1; } }
+    $cle = function ($c, $dim) { return $c[$dim] === '' ? '—' : $c[$dim]; };
 
-    $groupe = function ($cle) use ($clics, $vis, $signeIp) {
+    // Apporteur reconnu de chaque lien, d'après le dernier clic avant chaque signature.
+    $der = array();
+    foreach ($reliees as $s) {
+        $k = $s['dernier'];
+        if (!isset($der[$k])) { $der[$k] = array('n' => 0, 'nous' => 0, 'apps' => array()); }
+        $der[$k]['n']++; if ($s['nous']) { $der[$k]['nous']++; }
+        $der[$k]['apps'][$s['id_app']] = (isset($der[$k]['apps'][$s['id_app']]) ? $der[$k]['apps'][$s['id_app']] : 0) + 1;
+    }
+    $map = array();
+    foreach ($der as $k => $d) {
+        arsort($d['apps']); $id = key($d['apps']); $n = current($d['apps']);
+        if ($d['n'] >= 3 && $d['nous'] >= 0.6 * $d['n']) { $map[$k] = array('type' => 'vous', 'id' => 0, 'n' => $d['nous'], 'sur' => $d['n']); }
+        elseif ($d['n'] >= 3 && $n >= 0.6 * $d['n']) { $map[$k] = array('type' => 'app', 'id' => (int) $id, 'n' => $n, 'sur' => $d['n']); }
+    }
+    $chezLui = function ($k, $idApp) use ($map, $nousSet) {
+        if (!isset($map[$k])) { return null; }
+        return $map[$k]['type'] === 'vous' ? isset($nousSet[$idApp]) : ($map[$k]['id'] === (int) $idApp);
+    };
+
+    // Pour chaque signature : liens, zones, positions et appareil de son parcours.
+    $sig = array('app' => array(), 'zone' => array(), 'pos' => array(), 'appareil' => array());
+    foreach ($reliees as $s) {
+        $vu = array('app' => array(), 'zone' => array(), 'pos' => array());
+        foreach ($s['parcours'] as $i) { $c = $clics[$i]; $vu['app'][$c['app']] = 1; $vu['zone'][$cle($c, 'zone')] = 1; $vu['pos'][$cle($c, 'pos')] = 1; }
+        $vu['appareil'] = array($clics[$s['parcours'][count($s['parcours']) - 1]]['mobile'] ? 'mobile' : 'ordinateur' => 1);
+        foreach ($vu as $dim => $ks) {
+            foreach ($ks as $k => $x) {
+                $sig[$dim][$k][$s['ip']]['tous'] = 1;
+                if ($s['nous']) { $sig[$dim][$k][$s['ip']]['nous'] = 1; }
+                if ($dim === 'app') { $e = $chezLui($k, $s['id_app']); if ($e === true) { $sig['app'][$k][$s['ip']]['ici'] = 1; } }
+            }
+        }
+    }
+    $groupe = function ($dim) use ($clics, $vis, $sig, $cle, $map) {
         $g = array();
         foreach ($clics as $i => $c) {
-            $k = $c[$cle] === '' ? '—' : $c[$cle];
+            $k = $dim === 'appareil' ? ($c['mobile'] ? 'mobile' : 'ordinateur') : $cle($c, $dim);
             if (!isset($g[$k])) { $g[$k] = array('clics' => 0, 'ips' => array(), 'pos' => array()); }
             $g[$k]['clics']++; $g[$k]['ips'][$c['ip']] = 1;
             if ($c['pos'] !== '') { $g[$k]['pos'][$c['pos']] = 1; }
         }
         foreach ($g as $k => $v) {
-            $sig = 0; $comp = 0;
-            foreach ($v['ips'] as $ip => $x) { if (isset($signeIp[$ip])) { $sig++; } if (count($vis[$ip]['apps']) > 1) { $comp++; } }
-            $g[$k]['visiteurs'] = count($v['ips']); $g[$k]['signes'] = $sig; $g[$k]['compar'] = $comp;
-            $p = array_keys($v['pos']); sort($p, SORT_NUMERIC); $g[$k]['positions'] = $p;
-            unset($g[$k]['ips'], $g[$k]['pos']);
+            $comp = 0; foreach ($v['ips'] as $ip => $x) { if (count($vis[$ip]['apps']) > 1) { $comp++; } }
+            $sg = isset($sig[$dim][$k]) ? $sig[$dim][$k] : array();
+            $ici = 0; $nous = 0; foreach ($sg as $ip => $f) { if (isset($f['ici'])) { $ici++; } if (isset($f['nous'])) { $nous++; } }
+            $p = array_keys($v['pos']); sort($p, SORT_NUMERIC);
+            $g[$k] = array('clics' => $v['clics'], 'visiteurs' => count($v['ips']), 'compar' => $comp, 'positions' => $p,
+                           'signes' => count($sg), 'nous' => $nous, 'ici' => $ici, 'ailleurs' => count($sg) - $ici,
+                           'reconnu' => ($dim === 'app' && isset($map[$k])) ? $map[$k] : null);
+            $g[$k]['aVous'] = ($g[$k]['reconnu'] && $g[$k]['reconnu']['type'] === 'vous') ? 1 : 0;
         }
         uasort($g, function ($a, $b) { return $b['clics'] !== $a['clics'] ? $b['clics'] - $a['clics'] : $b['visiteurs'] - $a['visiteurs']; });
         return $g;
     };
-    $apps = $groupe('app');
-    // Dernier clic avant chaque signature : chez qui le visiteur a signé.
-    foreach ($apps as $k => $v) { $apps[$k]['dernier'] = 0; $apps[$k]['dernierNous'] = 0; $apps[$k]['chez'] = array(); }
-    foreach ($reliees as $s) {
-        $k = $s['dernier'];
-        if (!isset($apps[$k])) { continue; }
-        $apps[$k]['dernier']++; if ($s['nous']) { $apps[$k]['dernierNous']++; }
-        $apps[$k]['chez'][$s['id_app']] = (isset($apps[$k]['chez'][$s['id_app']]) ? $apps[$k]['chez'][$s['id_app']] : 0) + 1;
+
+    // Par jour (par mois au-delà de 62 jours) : clics, visiteurs, contrats signés après un clic, dont chez vous.
+    $jours = array(); $parMois = ($clics && $clics[count($clics) - 1]['t'] - $clics[0]['t'] > 62 * 86400);
+    foreach ($clics as $c) {
+        $k = $parMois ? substr($c['jour'], 0, 7) : $c['jour'];
+        if (!isset($jours[$k])) { $jours[$k] = array('clics' => 0, 'ips' => array(), 'contrats' => 0, 'nous' => 0); }
+        $jours[$k]['clics']++; $jours[$k]['ips'][$c['ip']] = 1;
     }
-    foreach ($apps as $k => $v) {
-        arsort($apps[$k]['chez']);
-        // Apporteur « à vous » : au moins 3 contrats signés après un dernier clic sur lui, dont 60 % chez vos apporteurs.
-        $apps[$k]['aVous'] = ($v['dernier'] >= 3 && $v['dernierNous'] >= 0.6 * $v['dernier']) ? 1 : 0;
+    foreach ($reliees as $s) {
+        $c = $clics[$s['parcours'][count($s['parcours']) - 1]]; $k = $parMois ? substr($c['jour'], 0, 7) : $c['jour'];
+        if (isset($jours[$k])) { $jours[$k]['contrats']++; if ($s['nous']) { $jours[$k]['nous']++; } }
+    }
+    foreach ($jours as $k => $j) { $jours[$k]['visiteurs'] = count($j['ips']); unset($jours[$k]['ips']); }
+    ksort($jours);
+
+    // Délai entre le dernier clic et la signature, par tranche.
+    $tranches = array('moins de 15 min' => 900, '15 min à 1 h' => 3600, '1 h à 6 h' => 21600, '6 h à 24 h' => 86400, 'plus de 24 h' => PHP_INT_MAX);
+    $delaisT = array(); foreach ($tranches as $l => $max) { $delaisT[$l] = array('tous' => 0, 'nous' => 0); }
+    $delais = array();
+    foreach ($reliees as $s) {
+        $delais[] = $s['delai'];
+        foreach ($tranches as $l => $max) { if ($s['delai'] < $max) { $delaisT[$l]['tous']++; if ($s['nous']) { $delaisT[$l]['nous']++; } break; } }
     }
     $heures = array_fill(0, 24, 0); $mobile = 0;
     foreach ($clics as $c) { $heures[(int) date('G', $c['t'])]++; $mobile += $c['mobile']; }
@@ -411,11 +481,19 @@ function clicsAnalyse($clics, $reliees, $nous) {
     }
     arsort($prov);
     $comparateurs = 0; foreach ($vis as $v) { if (count($v['apps']) > 1) { $comparateurs++; } }
-    $delais = array(); foreach ($reliees as $s) { $delais[] = $s['delai']; }
+    $signeIp = array(); $nousSig = array(); foreach ($reliees as $s) { $signeIp[$s['ip']] = 1; if ($s['nous']) { $nousSig[] = $s; } }
+    // Vos contrats : combien avaient aussi cliqué un lien qui n'est pas à vous (gagnés face à un concurrent).
+    $apps = $groupe('app');
+    $faceConc = 0;
+    foreach ($nousSig as $s) { foreach ($s['parcours'] as $i) { if (empty($apps[$clics[$i]['app']]['aVous'])) { $faceConc++; break; } } }
+    // Votre transformation : visiteurs de vos liens qui ont signé chez vous.
+    $visVous = 0; $iciVous = 0; $ipsVous = array(); $ipsIci = array();
+    foreach ($apps as $k => $v) { if ($v['aVous']) { foreach ($clics as $c) { if ($c['app'] === $k) { $ipsVous[$c['ip']] = 1; } } if (isset($sig['app'][$k])) { foreach ($sig['app'][$k] as $ip => $f) { if (isset($f['ici'])) { $ipsIci[$ip] = 1; } } } } }
     return array(
         'clics' => count($clics), 'visiteurs' => count($vis), 'comparateurs' => $comparateurs, 'mobile' => $mobile,
-        'signes' => count($signeIp), 'contrats' => count($reliees), 'contratsNous' => count(array_filter($reliees, function ($s) { return $s['nous']; })),
-        'visNous' => count($signeNousIp), 'delaiMedian' => clicsMediane($delais),
-        'apps' => $apps, 'zones' => $groupe('zone'), 'positions' => $groupe('pos'), 'prov' => $prov, 'heures' => $heures, 'vis' => $vis,
+        'signes' => count($signeIp), 'contrats' => count($reliees), 'contratsNous' => count($nousSig), 'faceConc' => $faceConc,
+        'visVous' => count($ipsVous), 'iciVous' => count($ipsIci), 'delaiMedian' => clicsMediane($delais), 'delaisT' => $delaisT,
+        'apps' => $apps, 'zones' => $groupe('zone'), 'positions' => $groupe('pos'), 'appareils' => $groupe('appareil'),
+        'prov' => $prov, 'heures' => $heures, 'vis' => $vis, 'jours' => $jours, 'parMois' => $parMois,
     );
 }
