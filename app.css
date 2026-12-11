@@ -249,3 +249,18 @@ html.fiche-ouverte .fiche{transform:none;visibility:visible} html.fiche-ouverte 
   table.t-cartes > * > tr.t-groupe > td{display:block;padding:0!important;line-height:1.6}
   table.t-cartes > tfoot > tr{background:#eef4ff}
 }
+
+/* ── Clics partenaires ── */
+.cl-intro{margin:0 0 4px;font-size:14px} .cl-fen{display:inline} .cl-fen select{font:inherit;font-size:14px;font-weight:600;padding:3px 6px;border:1px solid var(--trait);border-radius:7px;background:#fff}
+.cl-aide{font-size:12.5px;margin:2px 0 4px}
+.cl-parcours{white-space:normal;min-width:240px}
+.cl-box > h2{margin-top:2px}
+.cl-puce{max-width:100%;display:inline-flex;align-items:baseline;gap:4px;margin:2px 4px 2px 0;padding:2px 8px;border-radius:999px;background:var(--fond);border:1px solid var(--trait2);font-size:12px;font-weight:600;white-space:nowrap}
+.cl-puce b{color:var(--bleu)} .cl-puce small{color:var(--muet);font-weight:500}
+.cl-grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:0 16px}
+.cl-heures{display:flex;align-items:flex-end;gap:3px;height:130px;margin-top:12px}
+.cl-heures div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;position:relative}
+.cl-heures i{display:block;background:var(--bleu);border-radius:3px 3px 0 0;min-height:1px;opacity:.85}
+.cl-heures span{position:absolute;bottom:-18px;left:0;font-size:10.5px;color:var(--muet)}
+.cl-essais{font-size:13px} .cl-chemin label{display:grid;gap:6px;font-size:13.5px;margin:10px 0} .cl-chemin .champ{width:100%;max-width:640px}
+@media (max-width:700px){ .cl-parcours{min-width:0} .cl-puce{white-space:normal;flex-wrap:wrap} }
