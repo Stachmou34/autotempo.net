@@ -2523,6 +2523,7 @@ if ($vue === 'renouvellements') {
 //  rapprochés des signatures des contrats (jl_signature, même adresse IP)
 // =================================================================
 if ($vue === 'clics') {
+    date_default_timezone_set('Europe/Paris'); // heures du fichier de clics = heure de Paris ; signatures en secondes (absolues)
     // Réglage du chemin du fichier (si le site ne le trouve pas tout seul).
     $msgChemin = '';
     if (isset($_POST['clics_chemin'])) {
@@ -2571,10 +2572,12 @@ if ($vue === 'clics') {
     $lu = clicsLire($src['chemin'], $date_deb, $date_fin);
     $clics = $lu['clics'];
     $sch = signatureSchema($pdo);
-    $reliees = array(); $apNoms = array();
+    $reliees = array(); $apNoms = array(); $decalage = 0;
     if ($sch['ok'] && $clics) {
         $ips = array(); foreach ($clics as $c) { $ips[] = $c['ip']; }
-        $sigs = clicsSignatures($pdo, $sch, array_values(array_unique($ips)), $clics[0]['t'] - CLICS_TOLERANCE, $clics[count($clics) - 1]['t'] + $fenH * 3600);
+        $sigs = clicsSignatures($pdo, $sch, array_values(array_unique($ips)), $clics[0]['t'] - CLICS_TOLERANCE - 3600, $clics[count($clics) - 1]['t'] + $fenH * 3600 + 3600);
+        $decalage = clicsDecalage($clics, $sigs, $ids);
+        if ($decalage) { foreach ($clics as $i => $c) { $clics[$i]['t'] += $decalage; } }
         $reliees = clicsRapprocher($clics, $sigs, $fenH * 3600, $ids);
         $idApps = array(); foreach ($reliees as $s) { $idApps[$s['id_app']] = 1; }
         if ($idApps) {
@@ -2602,8 +2605,9 @@ if ($vue === 'clics') {
             <div class="stat"><b><?php echo $duree($A['delaiMedian']); ?></b><span>Délai médian entre le dernier clic et la signature</span></div>
         </div>
         <?php if (!$sch['ok']): ?>
-            <div class="box"><p class="no">Les clics ne peuvent pas encore être reliés aux contrats : il manque <?php echo h(implode(', ', $sch['manque'])); ?> dans <a href="?t=jl_signature">jl_signature</a>.</p>
-            <p>Colonnes trouvées : <code><?php echo h($sch['colonnes'] ? implode(', ', array_keys($sch['colonnes'])) : 'aucune'); ?></code>. Envoyez-moi cette liste pour que je les relie.</p></div>
+            <div class="box"><p class="no">Les clics ne peuvent pas encore être reliés aux contrats (<a href="?t=jl_signature">jl_signature</a>) : <?php echo h(implode(' ; ', $sch['manque'])); ?>.</p>
+            <p>Colonnes trouvées : <code><?php echo h($sch['colonnes'] ? implode(', ', array_keys($sch['colonnes'])) : 'aucune'); ?></code><?php
+                if ($sch['lien'] !== '' && $sch['exemples']) { echo ' · exemples de ' . h($sch['lien']) . ' : <code>' . h(implode(', ', $sch['exemples'])) . '</code>'; } ?>. Envoyez-moi ces informations pour que je les relie.</p></div>
         <?php endif; ?>
 
         <div class="box cl-box"><h2>Par apporteur cliqué</h2>
@@ -2706,7 +2710,9 @@ if ($vue === 'clics') {
     echo '<p class="tools">Fichier <code>' . h($src['chemin']) . '</code> · ' . number_format($lu['total'], 0, ',', ' ') . ' lignes'
        . ($lu['dernier'] !== '' ? ', dernier clic le ' . h(dateFr(substr($lu['dernier'], 0, 10)) . ' à ' . substr($lu['dernier'], 11, 5)) : '')
        . ($lu['ignorees'] ? ' · ' . $lu['ignorees'] . ' ligne(s) illisible(s) ignorée(s)' : '')
-       . ($sch['ok'] ? ' · signatures : <a href="?t=jl_signature">jl_signature</a>.' . h($sch['ip']) . ' (IP), .' . h($sch['date']) . ' (date), .' . h($sch['lien']) . ' → jl_garantie.' . h($sch['cible']) : '')
+       . ($sch['ok'] ? ' · signatures : <a href="?t=jl_signature">jl_signature</a>.' . h($sch['ip']) . ' (IP), .' . h($sch['date']) . ' (date' . ($sch['dateType'] === 'unix' ? ' en secondes' : '') . '), .' . h($sch['lien'])
+           . ' → jl_garantie.' . h($sch['cible']) . ' (' . $sch['retrouvees'] . ' des ' . $sch['echantillon'] . ' dernières signatures retrouvées)' : '')
+       . ($decalage ? ' · heures du fichier décalées de ' . ($decalage > 0 ? '+' : '−') . '1 h par rapport aux signatures (fuseau horaire) : corrigé automatiquement' : '')
        . ' · une adresse IP peut être partagée (box, entreprise, réseau mobile) : un rapprochement est probable, pas certain.</p>';
     echo '</main></div></div></body></html>';
     exit;
