@@ -278,4 +278,6 @@ html.fiche-ouverte .fiche{transform:none;visibility:visible} html.fiche-ouverte 
 .cl-coches input{margin:0}
 .cl-vos-liens summary{cursor:pointer;font-size:14px} .cl-vos-liens[open] summary{margin-bottom:6px}
 .cl-depuis{font-size:13.5px;color:var(--encre2);margin:2px 0 6px} .cl-depuis summary{cursor:pointer}
+.cl-prod{white-space:normal;min-width:110px} .cl-prod small{display:block;font-weight:500;color:var(--muet);font-size:11px}
+.cl-ailleurs{white-space:normal;min-width:170px;max-width:260px;font-size:12.5px}
 

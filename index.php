@@ -2661,15 +2661,29 @@ if ($vue === 'clics') {
         $st = $pdo->prepare("SELECT COUNT(*) FROM jl_garantie WHERE id_app IN ($in) AND num_contrat <> '' AND DATE(date_demande) BETWEEN ? AND ?");
         $p = $idsUsed; $p[] = $clDeb; $p[] = $date_fin; $st->execute($p); $totVos = (int) $st->fetchColumn();
     }
-    $vosPeriode = 0; $faceConc = 0; $prodLien = array(); // lien => vos contrats de la période signés après un clic sur ce lien
+    $vosPeriode = 0; $faceConc = 0;
     foreach ($vosContrats as $s) {
         $d = substr($s['dd'], 0, 10);
-        if ($d >= $clDeb && $d <= $date_fin) {
-            $vosPeriode++;
-            $vus = array(); foreach ($s['parcours'] as $i) { $vus[$clics[$i]['app']] = 1; }
-            foreach ($vus as $l => $x) { $prodLien[$l] = (isset($prodLien[$l]) ? $prodLien[$l] : 0) + 1; }
-        }
+        if ($d >= $clDeb && $d <= $date_fin) { $vosPeriode++; }
         if ($aVous) { foreach ($s['parcours'] as $i) { if (!isset($aVous[$clics[$i]['app']])) { $faceConc++; break; } } } // seulement si vos liens sont cochés
+    }
+    // Production de chaque société (période analysée) et part signée après un clic sur chaque lien.
+    $socAff = array(); $idSoc = array();
+    foreach ($societes as $so) { if ($soc_filtre === 'TOUTES' || $soc_filtre === $so) { $socAff[$so] = 0; } }
+    foreach ($apMap as $id => $info) { if (isset($socAff[$info['societe']])) { $idSoc[(int) $id] = $info['societe']; } }
+    $totSoc = $socAff; $viaSoc = $socAff; $prodSoc = array(); $prodTot = array();
+    if ($idSoc) {
+        $in = implode(',', array_fill(0, count($idSoc), '?'));
+        $st = $pdo->prepare("SELECT id_app, COUNT(*) AS n FROM jl_garantie WHERE id_app IN ($in) AND num_contrat <> '' AND DATE(date_demande) BETWEEN ? AND ? GROUP BY id_app");
+        $p = array_keys($idSoc); $p[] = $clDeb; $p[] = $date_fin; $st->execute($p);
+        foreach ($st->fetchAll() as $r) { $totSoc[$idSoc[(int) $r['id_app']]] += (int) $r['n']; }
+    }
+    foreach ($reliees as $s) {
+        if (!isset($idSoc[$s['id_app']])) { continue; }
+        $d = substr($s['dd'], 0, 10); if ($d < $clDeb || $d > $date_fin) { continue; }
+        $so = $idSoc[$s['id_app']]; $viaSoc[$so]++;
+        $vus = array(); foreach ($s['parcours'] as $i) { $vus[$clics[$i]['app']] = 1; }
+        foreach ($vus as $l => $x) { $prodSoc[$so][$l] = (isset($prodSoc[$so][$l]) ? $prodSoc[$so][$l] : 0) + 1; $prodTot[$l] = (isset($prodTot[$l]) ? $prodTot[$l] : 0) + 1; }
     }
     $puce = function ($c) { return '<span class="cl-puce">' . h($c['app']) . ($c['pos'] !== '' ? ' <b>' . h($c['pos']) . '</b>' : '') . '<small>' . h($c['zone']) . '</small></span>'; };
     $nb = function ($v) { return number_format($v, 0, ',', ' '); };
@@ -2709,30 +2723,38 @@ if ($vue === 'clics') {
             <details class="box cl-box cl-vos-liens"><summary>Vos liens : <b><?php echo h(implode(' · ', $mesLiens)); ?></b> <span class="muted">(modifier)</span></summary><?php echo $formLiens; ?></details>
         <?php endif; ?>
 
+        <?php // Vos liens d'abord, puis les liens qui vous ont apporté le plus de contrats, puis par clics.
+        $liensTri = $A['apps'];
+        uksort($liensTri, function ($x, $y) use ($liensTri, $prodTot) {
+            if ($liensTri[$x]['aVous'] !== $liensTri[$y]['aVous']) { return $liensTri[$y]['aVous'] - $liensTri[$x]['aVous']; }
+            $px = isset($prodTot[$x]) ? $prodTot[$x] : 0; $py = isset($prodTot[$y]) ? $prodTot[$y] : 0;
+            return $px !== $py ? $py - $px : $liensTri[$y]['clics'] - $liensTri[$x]['clics'];
+        }); ?>
         <div class="box cl-box"><h2>Par lien cliqué</h2>
-        <p class="muted cl-aide">« Ont signé » : visiteurs dont un clic sur ce lien précède la signature d'un contrat JLASSURE (dans les <?php echo $fenetres[$fenH]; ?>).
+        <p class="muted cl-aide">« Ont signé » : visiteurs dont un clic sur ce lien précède la signature d'un contrat JLASSURE (dans les <?php echo $fenetres[$fenH]; ?>), en % des visiteurs du lien.
             « Chez vous » : signé chez vos sociétés : pour vos liens, c'est leur transformation ; pour les autres, ce sont des clients que vous récupérez.
-            « Ailleurs » : signé chez un autre apporteur JLASSURE. Les ventes des sites qui n'utilisent pas JLASSURE n'apparaissent pas dans les signatures.</p>
-        <div style="overflow:auto"><table data-m="cartes" data-titre="1" data-fort="9">
-            <thead><tr><th>Lien cliqué</th><th>Position</th><th class="num">Clics</th><th class="num">Visiteurs</th><th class="num">Comparent</th><th class="num">Ont signé</th><th class="num">Chez vous</th><th>Ailleurs</th><th class="num" title="Vos contrats de la période signés après un clic sur ce lien, sur toute votre production de la période">Part de votre prod</th></tr></thead><tbody>
-            <?php foreach ($A['apps'] as $k => $v): ?>
+            « Ailleurs » : signé chez un autre apporteur JLASSURE.</p>
+        <div style="overflow:auto"><table data-m="cartes" data-titre="1" data-fort="7">
+            <thead><tr><th>Lien cliqué</th><th>Position</th><th class="num">Clics</th><th class="num">Ont signé</th><th class="num">Chez vous</th><th>Ailleurs</th>
+            <?php foreach ($totSoc as $so => $n): ?><th class="num cl-prod">Part de la prod <small><?php echo h($so); ?> · <?php echo $nb($n); ?> contrat<?php echo $n > 1 ? 's' : ''; ?></small></th><?php endforeach; ?></tr></thead><tbody>
+            <?php foreach ($liensTri as $k => $v): ?>
                 <tr><td><b><?php echo h($k); ?></b><?php echo $v['aVous'] ? ' <span class="badge b-P">à vous</span>' : ''; ?></td>
                     <td><?php echo $v['positions'] ? h(implode(', ', $v['positions'])) : '—'; ?></td>
-                    <td class="num"><?php echo $nb($v['clics']); ?></td><td class="num"><?php echo $nb($v['visiteurs']); ?></td>
-                    <td class="num"><?php echo $avecPc($v['compar'], $v['visiteurs']); ?></td>
+                    <td class="num"><?php echo $nb($v['clics']); ?></td>
                     <td class="num"><?php echo $sch['ok'] ? $avecPc($v['signes'], $v['visiteurs']) : '—'; ?></td>
                     <td class="num"><?php echo $sch['ok'] ? '<b>' . $avecPc($v['nous'], $v['visiteurs']) . '</b>' : '—'; ?></td>
-                    <td><?php if (!$sch['ok']) { echo '—'; } elseif (!$v['ailleurs']) { echo '<span class="muted">0</span>'; }
+                    <td class="cl-ailleurs"><?php if (!$sch['ok']) { echo '—'; } elseif (!$v['ailleurs']) { echo '<span class="muted">0</span>'; }
                               else { $t = array(); foreach (array_slice($v['chez'], 0, 2, true) as $id => $n) { $t[] = h($nomApp($id)) . ' ' . $n; }
                                      echo '<b>' . $nb($v['ailleurs']) . '</b> <span class="muted">(' . implode(', ', $t) . (count($v['chez']) > 2 ? '…' : '') . ')</span>'; } ?></td>
-                    <td class="num"><?php $np = isset($prodLien[$k]) ? $prodLien[$k] : 0;
-                        echo !$sch['ok'] ? '—' : ($totVos ? '<b>' . $pc($np, $totVos) . '</b> <span class="muted">(' . $nb($np) . ')</span>' : '<span class="muted">—</span>'); ?></td></tr>
+                    <?php foreach ($totSoc as $so => $n): $np = isset($prodSoc[$so][$k]) ? $prodSoc[$so][$k] : 0; ?>
+                    <td class="num"><?php echo !$sch['ok'] ? '—' : ($n ? ($np ? '<b>' . $pc($np, $n) . '</b>' : '<span class="muted">0 %</span>') . ' <span class="muted">(' . $nb($np) . ')</span>' : '<span class="muted">—</span>'); ?></td>
+                    <?php endforeach; ?></tr>
             <?php endforeach; ?>
         </tbody></table></div>
-        <?php if ($sch['ok'] && $totVos): ?>
-        <p class="muted cl-aide">« Part de votre prod » : vos contrats <?php echo $soc_filtre === 'TOUTES' ? '' : 'de ' . h($soc_filtre) . ' '; ?>demandés du <?php echo dateFr($clDeb); ?> au <?php echo dateFr($date_fin); ?> et signés après un clic sur ce lien,
-            sur vos <?php echo $nb($totVos); ?> contrats de cette période. Un contrat précédé de clics sur plusieurs liens compte pour chacun : les parts ne s'additionnent pas.
-            Au total, <b><?php echo $pc($vosPeriode, $totVos); ?></b> de votre production (<?php echo $nb($vosPeriode); ?> contrats) est passée par un clic sur la page partenaires.</p>
+        <?php if ($sch['ok']): ?>
+        <p class="muted cl-aide">« Part de la prod » : contrats de chaque société demandés du <?php echo dateFr($clDeb); ?> au <?php echo dateFr($date_fin); ?> et signés après un clic sur ce lien,
+            sur toute la production de la société sur cette période. Un contrat précédé de clics sur plusieurs liens compte pour chacun : les parts ne s'additionnent pas.
+            Au total, production passée par un clic sur la page partenaires : <?php $t = array(); foreach ($totSoc as $so => $n) { $t[] = '<b>' . h($so) . ' ' . ($n ? $pc($viaSoc[$so], $n) : '—') . '</b> (' . $nb($viaSoc[$so]) . ' sur ' . $nb($n) . ')'; } echo implode(' · ', $t); ?>.</p>
         <?php endif; ?>
         </div>
 
