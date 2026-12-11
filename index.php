@@ -2533,6 +2533,18 @@ if ($vue === 'clics') {
         elseif (($diag = clicsDiagChemin($ch)) !== 'ok') { $msgChemin = $ch . ' : ' . $diag . '. Utilisez plutôt la lecture par jlassure.com.'; }
         else { $reg['chemin'] = $ch; if (clicsEcrireReglages($reg)) { header('Location: ?vue=clics'); exit; } $msgChemin = 'Impossible d\'enregistrer le réglage (' . clicsReglage() . ').'; }
     }
+    if (isset($_POST['clics_liens_ok'])) { // vos liens, cochés dans l'onglet
+        if (!jetonOk()) { $msgChemin = 'Session expirée, réessayez.'; }
+        else {
+            $liens = array();
+            foreach ((isset($_POST['clics_liens']) && is_array($_POST['clics_liens']) ? $_POST['clics_liens'] : array()) as $l) {
+                $l = trim(str_replace(array('|', '"'), '', (string) $l)); if ($l !== '' && strlen($l) <= 80) { $liens[$l] = 1; }
+            }
+            $reg['liens'] = implode('|', array_keys($liens));
+            if (clicsEcrireReglages($reg)) { header('Location: ?' . http_build_query(array_merge(array('vue' => 'clics'), $_GET))); exit; }
+            $msgChemin = 'Impossible d\'enregistrer le réglage (' . clicsReglage() . ').';
+        }
+    }
     if (isset($_POST['clics_export'])) {
         $url = trim((string) $_POST['clics_url']);
         if (!jetonOk()) { $msgChemin = 'Session expirée, réessayez.'; }
@@ -2613,7 +2625,8 @@ if ($vue === 'clics') {
             foreach ($st->fetchAll() as $a) { $apNoms[(int) $a['id']] = ($a['societe'] !== '' && $a['societe'] !== null) ? $a['societe'] : trim($a['nom'] . ' ' . $a['prenom']); }
         }
     }
-    $A = clicsAnalyse($clics, $reliees, $ids);
+    $mesLiens = clicsMesLiens();
+    $A = clicsAnalyse($clics, $reliees, $ids, $mesLiens);
     $nomApp = function ($id) use ($apNoms, $apMap) { return isset($apMap[$id]) ? $apMap[$id]['societe'] : (isset($apNoms[$id]) ? $apNoms[$id] : 'apporteur ' . $id); };
     $usedSet = array_flip($idsUsed);
     $vosContrats = array_values(array_filter($reliees, function ($s) use ($usedSet) { return isset($usedSet[$s['id_app']]); }));
@@ -2628,7 +2641,7 @@ if ($vue === 'clics') {
     $vosPeriode = 0; $faceConc = 0;
     foreach ($vosContrats as $s) {
         $d = substr($s['dd'], 0, 10); if ($d >= $date_deb && $d <= $date_fin) { $vosPeriode++; }
-        foreach ($s['parcours'] as $i) { if (!isset($aVous[$clics[$i]['app']])) { $faceConc++; break; } }
+        if ($aVous) { foreach ($s['parcours'] as $i) { if (!isset($aVous[$clics[$i]['app']])) { $faceConc++; break; } } } // seulement si vos liens sont cochés
     }
     $puce = function ($c) { return '<span class="cl-puce">' . h($c['app']) . ($c['pos'] !== '' ? ' <b>' . h($c['pos']) . '</b>' : '') . '<small>' . h($c['zone']) . '</small></span>'; };
     $nb = function ($v) { return number_format($v, 0, ',', ' '); };
@@ -2646,7 +2659,7 @@ if ($vue === 'clics') {
                 if ($sch['ok'] && $totVos) { echo ' · ' . $pc($vosPeriode, $totVos) . ' de vos ' . $nb($totVos) . ' contrats de la période'; }
                 if ($sch['ok'] && $faceConc) { echo ' · ' . $nb($faceConc) . ' après avoir aussi cliqué un concurrent'; } ?></span></div>
             <div class="stat hl"><b><?php echo ($sch['ok'] && $A['visVous']) ? $pc($A['iciVous'], $A['visVous']) : '—'; ?></b><span><?php echo ($sch['ok'] && $A['visVous'])
-                ? 'des visiteurs de vos liens signent chez vous (' . $nb($A['iciVous']) . ' sur ' . $nb($A['visVous']) . ')' : 'transformation de vos liens : pas encore reconnus'; ?></span></div>
+                ? 'des visiteurs de vos liens signent chez vous (' . $nb($A['iciVous']) . ' sur ' . $nb($A['visVous']) . ')' : ($mesLiens ? 'des visiteurs de vos liens signent chez vous' : 'transformation de vos liens : cochez vos liens ci-dessous'); ?></span></div>
             <div class="stat"><b><?php echo $duree($A['delaiMedian']); ?></b><span>délai médian entre le dernier clic et la signature</span></div>
         </div>
         <?php if (!$sch['ok']): ?>
@@ -2655,22 +2668,35 @@ if ($vue === 'clics') {
                 if ($sch['lien'] !== '' && $sch['exemples']) { echo ' · exemples de ' . h($sch['lien']) . ' : <code>' . h(implode(', ', $sch['exemples'])) . '</code>'; } ?>. Envoyez-moi ces informations pour que je les relie.</p></div>
         <?php endif; ?>
 
+        <?php // Vos liens : à cocher (le fichier ne dit pas quels liens sont les vôtres, et les données ne permettent pas de le deviner).
+        $tousLiens = array_keys($A['apps']); foreach ($mesLiens as $l) { if (!in_array($l, $tousLiens, true)) { $tousLiens[] = $l; } }
+        $formLiens = '<form method="post" class="cl-liens"><input type="hidden" name="csrf" value="' . h(jeton()) . '"><input type="hidden" name="clics_liens_ok" value="1"><div class="cl-coches">';
+        foreach ($tousLiens as $l) { $formLiens .= '<label><input type="checkbox" name="clics_liens[]" value="' . h($l) . '"' . (in_array($l, $mesLiens, true) ? ' checked' : '') . '> ' . h($l) . '</label>'; }
+        $formLiens .= '</div><button type="submit" class="btn">Enregistrer</button></form>';
+        if (!$mesLiens): ?>
+            <div class="box cl-box cl-attention"><h2>Quels liens sont à vous ?</h2>
+            <p>Cochez les liens de vos sites (MCJ COURTAGE, MCJ AUTO). Les autres sont ceux des concurrents. Ce choix est gardé et sert à mesurer la transformation de vos liens, les clients récupérés et ceux perdus.</p>
+            <?php echo $formLiens; ?></div>
+        <?php else: ?>
+            <details class="box cl-box cl-vos-liens"><summary>Vos liens : <b><?php echo h(implode(' · ', $mesLiens)); ?></b> <span class="muted">(modifier)</span></summary><?php echo $formLiens; ?></details>
+        <?php endif; ?>
+
         <div class="box cl-box"><h2>Par lien cliqué</h2>
-        <p class="muted cl-aide">« Ont signé » : visiteurs dont un clic sur ce lien précède une signature (dans les <?php echo $fenetres[$fenH]; ?>), chez n'importe quel apporteur.
-            « Chez lui » : signé chez l'apporteur reconnu de ce lien (sa transformation) ; « Ailleurs » : signé chez un autre apporteur.
-            Un lien est reconnu quand 60 % au moins (3 contrats minimum) des contrats signés juste après un clic sur lui le sont chez le même apporteur.</p>
+        <p class="muted cl-aide">« Ont signé » : visiteurs dont un clic sur ce lien précède la signature d'un contrat JLASSURE (dans les <?php echo $fenetres[$fenH]; ?>).
+            « Chez vous » : signé chez vos sociétés : pour vos liens, c'est leur transformation ; pour les autres, ce sont des clients que vous récupérez.
+            « Ailleurs » : signé chez un autre apporteur JLASSURE. Les ventes des sites qui n'utilisent pas JLASSURE n'apparaissent pas dans les signatures.</p>
         <div style="overflow:auto"><table data-m="cartes" data-titre="1" data-fort="7">
-            <thead><tr><th>Lien cliqué</th><th>Position</th><th class="num">Clics</th><th class="num">Visiteurs</th><th class="num">Comparent</th><th class="num">Ont signé</th><th class="num">Chez lui</th><th class="num">Ailleurs</th><th>Apporteur reconnu</th></tr></thead><tbody>
-            <?php foreach ($A['apps'] as $k => $v): $r = $v['reconnu']; ?>
+            <thead><tr><th>Lien cliqué</th><th>Position</th><th class="num">Clics</th><th class="num">Visiteurs</th><th class="num">Comparent</th><th class="num">Ont signé</th><th class="num">Chez vous</th><th>Ailleurs</th></tr></thead><tbody>
+            <?php foreach ($A['apps'] as $k => $v): ?>
                 <tr><td><b><?php echo h($k); ?></b><?php echo $v['aVous'] ? ' <span class="badge b-P">à vous</span>' : ''; ?></td>
                     <td><?php echo $v['positions'] ? h(implode(', ', $v['positions'])) : '—'; ?></td>
                     <td class="num"><?php echo $nb($v['clics']); ?></td><td class="num"><?php echo $nb($v['visiteurs']); ?></td>
                     <td class="num"><?php echo $avecPc($v['compar'], $v['visiteurs']); ?></td>
                     <td class="num"><?php echo $sch['ok'] ? $avecPc($v['signes'], $v['visiteurs']) : '—'; ?></td>
-                    <td class="num"><?php echo ($sch['ok'] && $r) ? '<b>' . $avecPc($v['ici'], $v['visiteurs']) . '</b>' : '—'; ?></td>
-                    <td class="num"><?php echo ($sch['ok'] && $r) ? $nb($v['ailleurs']) : '—'; ?></td>
-                    <td><?php if (!$sch['ok']) { echo '—'; } elseif (!$r) { echo '<span class="muted">pas assez de contrats</span>'; }
-                              else { echo ($r['type'] === 'vous' ? '<b>vos sociétés</b>' : h($nomApp($r['id']))) . ' <span class="muted">(' . $r['n'] . ' / ' . $r['sur'] . ')</span>'; } ?></td></tr>
+                    <td class="num"><?php echo $sch['ok'] ? '<b>' . $avecPc($v['nous'], $v['visiteurs']) . '</b>' : '—'; ?></td>
+                    <td><?php if (!$sch['ok']) { echo '—'; } elseif (!$v['ailleurs']) { echo '<span class="muted">0</span>'; }
+                              else { $t = array(); foreach (array_slice($v['chez'], 0, 2, true) as $id => $n) { $t[] = h($nomApp($id)) . ' ' . $n; }
+                                     echo '<b>' . $nb($v['ailleurs']) . '</b> <span class="muted">(' . implode(', ', $t) . (count($v['chez']) > 2 ? '…' : '') . ')</span>'; } ?></td></tr>
             <?php endforeach; ?>
         </tbody></table></div>
         </div>

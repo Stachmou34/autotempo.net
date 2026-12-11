@@ -272,4 +272,9 @@ html.fiche-ouverte .fiche{transform:none;visibility:visible} html.fiche-ouverte 
 .cl-barre{display:inline-block;width:120px;height:8px;border-radius:4px;background:var(--trait2);vertical-align:middle;overflow:hidden}
 .cl-barre i{display:block;height:100%;background:var(--bleu);border-radius:4px}
 @media (max-width:700px){ .cl-barre{width:60px} }
+.cl-attention{border-color:#f3d19c;background:#fffaf0}
+.cl-coches{display:flex;flex-wrap:wrap;gap:6px 10px;margin:8px 0 12px}
+.cl-coches label{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--trait);border-radius:999px;background:#fff;font-size:13px;font-weight:600;cursor:pointer}
+.cl-coches input{margin:0}
+.cl-vos-liens summary{cursor:pointer;font-size:14px} .cl-vos-liens[open] summary{margin-bottom:6px}
 
