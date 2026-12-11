@@ -1,7 +1,7 @@
 <?php
 /**
  * Clics des pages partenaires de jlassure.com (fichier partenaires_clics.log) rapprochés des signatures des contrats
- * (jl_signature : IP du signataire). Compatible PHP 5.6 / 7.2. Utilisé par index.php (onglet « Clics partenaires »).
+ * (jl_signatures : IP du signataire). Compatible PHP 5.6 / 7.2. Utilisé par index.php (onglet « Clics partenaires »).
  *
  * Ligne du fichier : « 2026-12-11 14:04:20 | IP: 90.29.118.14 | Apporteur: TEMPO ASSURANCE | Position: 1 | Zone: voitures
  *                     | URL: … | Provenance: … | Page: … | UA: … »
@@ -190,14 +190,22 @@ function colonnesTable($pdo, $table) {
 }
 
 /**
- * Reconnaît les colonnes utiles de jl_signature : IP du signataire, date de signature, lien vers la garantie.
+ * Reconnaît la table des signatures (jl_signatures) et ses colonnes utiles : IP du signataire, date de signature, lien vers la garantie.
  * Renvoie array('ok', 'ip', 'date', 'dateType' (date|unix), 'lien', 'cible' (colonne de jl_garantie), 'colonnes', 'manque').
  */
 function signatureSchema($pdo) {
-    $cols = colonnesTable($pdo, 'jl_signature');
-    $r = array('ok' => false, 'ip' => '', 'date' => '', 'dateType' => 'date', 'lien' => '', 'cible' => '', 'colonnes' => $cols, 'manque' => array(),
+    // Nom de la table : jl_signatures (base JLASSURE), jl_signature, sinon une table dont le nom contient « signature ».
+    $table = ''; $cols = array();
+    foreach (array('jl_signatures', 'jl_signature') as $t) { $cols = colonnesTable($pdo, $t); if ($cols) { $table = $t; break; } }
+    if (!$cols) {
+        $noms = array();
+        try { foreach ($pdo->query('SHOW TABLES') as $x) { $v = array_values($x); $noms[] = $v[0]; } }
+        catch (Exception $e) { try { foreach ($pdo->query("SELECT name FROM sqlite_master WHERE type = 'table'") as $x) { $noms[] = $x['name']; } } catch (Exception $e2) { } }
+        foreach ($noms as $t) { if (stripos($t, 'signature') !== false) { $cols = colonnesTable($pdo, $t); if ($cols) { $table = $t; break; } } }
+    }
+    $r = array('table' => $table !== '' ? $table : 'jl_signatures', 'ok' => false, 'ip' => '', 'date' => '', 'dateType' => 'date', 'lien' => '', 'cible' => '', 'colonnes' => $cols, 'manque' => array(),
                'retrouvees' => 0, 'echantillon' => 0, 'exemples' => array());
-    if (!$cols) { $r['manque'][] = 'la table jl_signature est introuvable'; return $r; }
+    if (!$cols) { $r['manque'][] = 'aucune table des signatures (jl_signatures) dans la base'; return $r; }
     $noms = array(); foreach ($cols as $n => $t) { $noms[strtolower($n)] = $n; }
     foreach (array('ip', 'adresse_ip', 'ip_client', 'ip_signature', 'ip_signataire', 'ip_address', 'ipaddress', 'adresseip', 'remote_addr') as $n) {
         if (isset($noms[$n])) { $r['ip'] = $noms[$n]; break; }
@@ -208,7 +216,7 @@ function signatureSchema($pdo) {
     }
     if ($r['date'] === '') { foreach ($cols as $n => $t) { if (preg_match('/date|time/', $t)) { $r['date'] = $n; break; } } }
     if ($r['date'] !== '' && preg_match('/int/', $cols[$r['date']])) { $r['dateType'] = 'unix'; }
-    // Lien vers la garantie : colonne de jl_signature, puis colonne de jl_garantie qui lui correspond, trouvée sur les données.
+    // Lien vers la garantie : colonne de la table des signatures, puis colonne de jl_garantie qui lui correspond, trouvée sur les données.
     foreach (array('id_garantie', 'id_gar', 'garantie_id', 'idgarantie', 'id_contrat', 'num_contrat', 'num_garantie', 'demande', 'id_demande',
                    'num_demande', 'ref_demande', 'reference', 'ref') as $n) {
         if (isset($noms[$n])) { $r['lien'] = $noms[$n]; break; }
@@ -217,26 +225,26 @@ function signatureSchema($pdo) {
     if ($r['date'] === '') { $r['manque'][] = 'aucune colonne de date de signature'; }
     if ($r['lien'] === '') { $r['manque'][] = 'aucune colonne qui renvoie à la garantie (id_garantie, num_contrat, demande…)'; }
     else {
-        $c = signatureCible($pdo, $r['lien']);
+        $c = signatureCible($pdo, $r['table'], $r['lien']);
         $r['cible'] = $c['cible']; $r['retrouvees'] = $c['retrouvees']; $r['echantillon'] = $c['echantillon']; $r['exemples'] = $c['exemples'];
-        if ($r['cible'] === '') { $r['manque'][] = 'les valeurs de jl_signature.' . $r['lien'] . ' ne correspondent à aucune colonne de jl_garantie'; }
+        if ($r['cible'] === '') { $r['manque'][] = 'les valeurs de ' . $r['table'] . '.' . $r['lien'] . ' ne correspondent à aucune colonne de jl_garantie'; }
     }
     $r['ok'] = !$r['manque'];
     return $r;
 }
 
 /**
- * Colonne de jl_garantie à laquelle correspond la colonne $lien de jl_signature : on prend les 200 dernières signatures et on
+ * Colonne de jl_garantie à laquelle correspond la colonne $lien de la table des signatures : on prend les 200 dernières signatures et on
  * garde la colonne (num_garantie, num_contrat, id, ou une colonne au nom proche) qui en retrouve le plus. Résultat gardé en session.
  */
-function signatureCible($pdo, $lien) {
-    $cle = 'clics_cible_' . $lien;
+function signatureCible($pdo, $table, $lien) {
+    $cle = 'clics_cible_' . $table . '.' . $lien;
     if (isset($_SESSION[$cle]) && is_array($_SESSION[$cle]) && $_SESSION[$cle]['cible'] !== '') { return $_SESSION[$cle]; }
     $q = function ($c) { return '`' . str_replace('`', '', $c) . '`'; };
     $res = array('cible' => '', 'retrouvees' => 0, 'echantillon' => 0, 'exemples' => array());
     $vals = array();
     try {
-        $st = $pdo->query('SELECT ' . $q($lien) . ' AS v FROM jl_signature ORDER BY id DESC LIMIT 200');
+        $st = $pdo->query('SELECT ' . $q($lien) . ' AS v FROM ' . $q($table) . ' ORDER BY id DESC LIMIT 200');
         foreach ($st->fetchAll() as $x) { $v = trim((string) $x['v']); if ($v !== '') { $vals[$v] = 1; } }
     } catch (Exception $e) { return $res; }
     $vals = array_keys($vals); $res['echantillon'] = count($vals); $res['exemples'] = array_slice($vals, 0, 3);
@@ -269,7 +277,7 @@ function clicsSignatures($pdo, $sch, $ips, $tDeb, $tFin) {
     $q = function ($c) { return '`' . str_replace('`', '', $c) . '`'; };
     $bornes = $sch['dateType'] === 'unix' ? array($tDeb, $tFin) : array(date('Y-m-d H:i:s', $tDeb), date('Y-m-d H:i:s', $tFin));
     $st = $pdo->prepare('SELECT ' . $q($sch['ip']) . ' AS sip, ' . $q($sch['date']) . ' AS sdate, ' . $q($sch['lien']) . ' AS slien
-                         FROM jl_signature WHERE ' . $q($sch['date']) . ' BETWEEN ? AND ?');
+                         FROM ' . $q($sch['table']) . ' WHERE ' . $q($sch['date']) . ' BETWEEN ? AND ?');
     $st->execute($bornes);
     $voulues = array_flip($ips); $sigs = array(); // valeur du lien => première signature (ip, t)
     while ($r = $st->fetch()) {

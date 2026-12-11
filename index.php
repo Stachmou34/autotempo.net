@@ -2520,7 +2520,7 @@ if ($vue === 'renouvellements') {
 
 // =================================================================
 //  VUE CLICS PARTENAIRES : clics des pages partenaires de jlassure.com (partenaires_clics.log)
-//  rapprochés des signatures des contrats (jl_signature, même adresse IP)
+//  rapprochés des signatures des contrats (jl_signatures, même adresse IP)
 // =================================================================
 if ($vue === 'clics') {
     date_default_timezone_set('Europe/Paris'); // heures du fichier de clics = heure de Paris ; signatures en secondes (absolues)
@@ -2624,12 +2624,12 @@ if ($vue === 'clics') {
         <div class="stats">
             <div class="stat"><b><?php echo number_format($A['clics'], 0, ',', ' '); ?></b><span>Clics vers les partenaires</span></div>
             <div class="stat"><b><?php echo number_format($A['visiteurs'], 0, ',', ' '); ?></b><span>Visiteurs (adresses IP) · <?php echo number_format($A['comparateurs'], 0, ',', ' '); ?> comparent plusieurs apporteurs</span></div>
-            <div class="stat"><b><?php echo $sch['ok'] ? number_format($A['signes'], 0, ',', ' ') : '—'; ?></b><span>Visiteurs qui ont signé un contrat (<?php echo $sch['ok'] ? $pc($A['signes'], $A['visiteurs']) : 'jl_signature non reliée'; ?>), tous apporteurs</span></div>
+            <div class="stat"><b><?php echo $sch['ok'] ? number_format($A['signes'], 0, ',', ' ') : '—'; ?></b><span>Visiteurs qui ont signé un contrat (<?php echo $sch['ok'] ? $pc($A['signes'], $A['visiteurs']) : 'signatures non reliées'; ?>), tous apporteurs</span></div>
             <div class="stat hl"><b><?php echo $sch['ok'] ? number_format(count($vosContrats), 0, ',', ' ') : '—'; ?></b><span>Contrats signés chez <?php echo $soc_filtre === 'TOUTES' ? 'vous' : h($soc_filtre); ?> après un clic</span></div>
             <div class="stat"><b><?php echo $duree($A['delaiMedian']); ?></b><span>Délai médian entre le dernier clic et la signature</span></div>
         </div>
         <?php if (!$sch['ok']): ?>
-            <div class="box"><p class="no">Les clics ne peuvent pas encore être reliés aux contrats (<a href="?t=jl_signature">jl_signature</a>) : <?php echo h(implode(' ; ', $sch['manque'])); ?>.</p>
+            <div class="box"><p class="no">Les clics ne peuvent pas encore être reliés aux contrats (<a href="?t=<?php echo h($sch['table']); ?>"><?php echo h($sch['table']); ?></a>) : <?php echo h(implode(' ; ', $sch['manque'])); ?>.</p>
             <p>Colonnes trouvées : <code><?php echo h($sch['colonnes'] ? implode(', ', array_keys($sch['colonnes'])) : 'aucune'); ?></code><?php
                 if ($sch['lien'] !== '' && $sch['exemples']) { echo ' · exemples de ' . h($sch['lien']) . ' : <code>' . h(implode(', ', $sch['exemples'])) . '</code>'; } ?>. Envoyez-moi ces informations pour que je les relie.</p></div>
         <?php endif; ?>
@@ -2734,7 +2734,7 @@ if ($vue === 'clics') {
     echo '<p class="tools">' . (strpos($src['origine'], 'http') === 0 ? 'Clics lus par <code>' . h($src['origine']) . '</code>' : 'Fichier <code>' . h($src['origine']) . '</code>') . ' · ' . number_format($lu['total'], 0, ',', ' ') . ' lignes'
        . ($lu['dernier'] !== '' ? ', dernier clic le ' . h(dateFr(substr($lu['dernier'], 0, 10)) . ' à ' . substr($lu['dernier'], 11, 5)) : '')
        . ($lu['ignorees'] ? ' · ' . $lu['ignorees'] . ' ligne(s) illisible(s) ignorée(s)' : '')
-       . ($sch['ok'] ? ' · signatures : <a href="?t=jl_signature">jl_signature</a>.' . h($sch['ip']) . ' (IP), .' . h($sch['date']) . ' (date' . ($sch['dateType'] === 'unix' ? ' en secondes' : '') . '), .' . h($sch['lien'])
+       . ($sch['ok'] ? ' · signatures : <a href="?t=' . h($sch['table']) . '">' . h($sch['table']) . '</a>.' . h($sch['ip']) . ' (IP), .' . h($sch['date']) . ' (date' . ($sch['dateType'] === 'unix' ? ' en secondes' : '') . '), .' . h($sch['lien'])
            . ' → jl_garantie.' . h($sch['cible']) . ' (' . $sch['retrouvees'] . ' des ' . $sch['echantillon'] . ' dernières signatures retrouvées)' : '')
        . ($decalage ? ' · heures du fichier décalées de ' . ($decalage > 0 ? '+' : '−') . '1 h par rapport aux signatures (fuseau horaire) : corrigé automatiquement' : '')
        . ' · une adresse IP peut être partagée (box, entreprise, réseau mobile) : un rapprochement est probable, pas certain.</p>';
