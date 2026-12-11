@@ -97,6 +97,9 @@ td.m-seul,.txt-court,.m-only{display:none}
 .tb-prev{font-size:13px;color:var(--encre2)} .tb-prev span{white-space:nowrap} .une .tb-prev{color:rgba(255,255,255,.85)}
 .tb-retro{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding-top:10px;border-top:1px solid var(--trait2);font-size:13px;color:var(--encre2)}
 .tb-retro b{font-size:16px;color:var(--encre)} .une .tb-retro{border-top-color:rgba(255,255,255,.2);color:rgba(255,255,255,.85)} .une .tb-retro b{color:#fff}
+.tb-lien{display:inline-block;margin-top:6px;font-size:12.5px;line-height:1.35;color:var(--muet);text-decoration:none}
+.tb-lien:hover{color:var(--bleu)} .tb-lien span{display:inline-block;margin-left:3px;transition:transform .12s} .tb-lien:hover span{transform:translateX(2px)}
+.une .tb-lien{color:rgba(255,255,255,.75)} .une .tb-lien:hover{color:#fff}
 
 /* ── Liste des contrats ── */
 .lc{background:#fff;border:1px solid var(--trait);border-radius:16px;box-shadow:var(--ombre);margin-top:18px;overflow:hidden}

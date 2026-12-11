@@ -2561,20 +2561,24 @@ if ($modeListe === 'tableau') {
     $A = activiteCalcul($mcj, $now, $saison, dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/mcj-' . md5(implode(',', $idsUsed)) . '-' . date('Y-m-d', $now) . '.json');
     $P = $A['periodes'];
 
-    // Rétro réalisée aujourd'hui, cette semaine, ce mois-ci, cette année (même calcul que la Production).
-    $lundiIso = date('Y-m-d', strtotime('monday this week', $now));
-    $bornes = array('jour' => $aujourdhuiIso, 'semaine' => $lundiIso, 'mois' => date('Y-m-01', $now), 'annee' => date('Y-01-01', $now));
-    $retroP = array('jour' => 0.0, 'semaine' => 0.0, 'mois' => 0.0, 'annee' => 0.0);
+    // Rétro et règlements de chaque carte : exactement ceux du Bordereau sur la même période (mêmes lignes, mêmes bornes,
+    // même calcul) ; le lien de la carte ouvre ce Bordereau. Le nombre de contrats de la carte, lui, compte chaque contrat
+    // validé une seule fois (comme l'onglet Activité et la prévision).
+    $cles = array('jour', 'semaine', 'mois', 'annee');
+    $retroP = array(); $reglP = array();
+    foreach ($cles as $k) { $retroP[$k] = 0.0; $reglP[$k] = 0; }
     if ($idsUsed) {
+        $deb0 = $periodes['jour'][1]; $fin0 = $periodes['jour'][2];
+        foreach ($cles as $k) { $deb0 = min($deb0, $periodes[$k][1]); $fin0 = max($fin0, $periodes[$k][2]); }
         $in = implode(',', array_fill(0, count($idsUsed), '?'));
         $st = $pdo->prepare("SELECT g.id_app, DATE(g.date_demande) AS d, g.prix_assitance, g.prix_pj, g.id_lb2,
                                     r.note3, r.pa, r.marge AS r_marge, r.honoraire AS r_hono, r.etat, v.categorie AS categorie
                              FROM jl_garantie g JOIN jl_reglement r ON r.id_garantie = g.id LEFT JOIN jl_vehicule v ON v.id = g.id_vehi
                              WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND DATE(g.date_demande) BETWEEN ? AND ?");
-        $p = $idsUsed; $p[] = min($bornes); $p[] = $aujourdhuiIso; $st->execute($p);
+        $p = $idsUsed; $p[] = $deb0; $p[] = $fin0; $st->execute($p);
         foreach ($st->fetchAll() as $r) {
             $v = retroLigne($r, isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['mb'] : 0);
-            foreach ($bornes as $k => $b) { if ($r['d'] >= $b) { $retroP[$k] += $v; } }
+            foreach ($cles as $k) { if ($r['d'] >= $periodes[$k][1] && $r['d'] <= $periodes[$k][2]) { $retroP[$k] += $v; $reglP[$k]++; } }
         }
     }
     $jSem = array(1 => 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche');
@@ -2597,6 +2601,7 @@ if ($modeListe === 'tableau') {
                 <span>(<?php echo $n0($v['fourchette'][0]); ?>–<?php echo $n0($v['fourchette'][1]); ?>)</span>
             <?php else: ?>&nbsp;<?php endif; ?></div>
             <div class="tb-retro"><span>Rétro</span><b><?php echo euros($retroP[$k]); ?></b></div>
+            <a class="tb-lien" href="?vue=bordereau&amp;per=<?php echo $k; ?>" title="Ouvrir le Bordereau sur la même période"><?php echo $n0($reglP[$k]); ?> règlement<?php echo $reglP[$k] > 1 ? 's' : ''; ?> au Bordereau <span aria-hidden="true">→</span></a>
         </div>
     <?php endforeach; ?>
     </div>
