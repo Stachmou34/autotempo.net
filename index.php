@@ -2641,6 +2641,8 @@ if ($vue === 'clics') {
         $decalage = clicsDecalage($clics, $sigs, $ids);
         if ($decalage) { foreach ($clics as $i => $c) { $clics[$i]['t'] += $decalage; } }
         $reliees = clicsRapprocher($clics, $sigs, $fenH * 3600, $ids);
+        // Seulement les contrats demandés dans la période analysée : partout les mêmes contrats (tableaux, chiffres clés, production).
+        $reliees = array_values(array_filter($reliees, function ($s) use ($clDeb, $date_fin) { $d = substr($s['dd'], 0, 10); return $d >= $clDeb && $d <= $date_fin; }));
         $idApps = array(); foreach ($reliees as $s) { $idApps[$s['id_app']] = 1; }
         if ($idApps) {
             $in = implode(',', array_fill(0, count($idApps), '?'));
@@ -2678,6 +2680,8 @@ if ($vue === 'clics') {
         $p = array_keys($idSoc); $p[] = $clDeb; $p[] = $date_fin; $st->execute($p);
         foreach ($st->fetchAll() as $r) { $totSoc[$idSoc[(int) $r['id_app']]] += (int) $r['n']; }
     }
+    $sigTot = array(); // lien => contrats signés (tous apporteurs) après un clic sur ce lien
+    foreach ($reliees as $s) { $vus = array(); foreach ($s['parcours'] as $i) { $vus[$clics[$i]['app']] = 1; } foreach ($vus as $l => $x) { $sigTot[$l] = (isset($sigTot[$l]) ? $sigTot[$l] : 0) + 1; } }
     foreach ($reliees as $s) {
         if (!isset($idSoc[$s['id_app']])) { continue; }
         $d = substr($s['dd'], 0, 10); if ($d < $clDeb || $d > $date_fin) { continue; }
@@ -2731,17 +2735,18 @@ if ($vue === 'clics') {
             return $px !== $py ? $py - $px : $liensTri[$y]['clics'] - $liensTri[$x]['clics'];
         }); ?>
         <div class="box cl-box"><h2>Par lien cliqué</h2>
-        <p class="muted cl-aide">« Ont signé » : visiteurs du lien qui ont signé un contrat JLASSURE dans les <?php echo $fenetres[$fenH]; ?> après leur clic. « Chez vous » : ceux qui ont signé chez vous.
-            « Part de la prod » : vos contrats de la période signés après un clic sur ce lien, sur toute votre production de la période<?php echo $sch['ok'] && $totVos ? ' (' . $nb($totVos) . ' contrats)' : ''; ?>.</p>
+        <p class="muted cl-aide">Tout est compté en contrats demandés du <?php echo dateFr($clDeb); ?> au <?php echo dateFr($date_fin); ?> et signés dans les <?php echo $fenetres[$fenH]; ?> après un clic sur le lien.
+            « Contrats signés » : chez n'importe quel apporteur JLASSURE ; « dont chez vous » : chez <?php echo $soc_filtre === 'TOUTES' ? 'vos sociétés' : h($soc_filtre); ?> ;
+            « Part de la prod » : ces contrats sur toute votre production de la période<?php echo $sch['ok'] && $totVos ? ' (' . $nb($totVos) . ' contrats)' : ''; ?>.</p>
         <div style="overflow:auto"><table data-m="cartes" data-titre="1" data-fort="6">
-            <thead><tr><th>Lien cliqué</th><th>Position</th><th class="num">Clics</th><th class="num">Ont signé</th><th class="num">Chez vous</th><th class="num">Part de la prod</th></tr></thead><tbody>
-            <?php foreach ($liensTri as $k => $v): $np = isset($prodTot[$k]) ? $prodTot[$k] : 0; ?>
+            <thead><tr><th>Lien cliqué</th><th>Position</th><th class="num">Clics</th><th class="num">Contrats signés</th><th class="num">dont chez vous</th><th class="num">Part de la prod</th></tr></thead><tbody>
+            <?php foreach ($liensTri as $k => $v): $np = isset($prodTot[$k]) ? $prodTot[$k] : 0; $ns = isset($sigTot[$k]) ? $sigTot[$k] : 0; ?>
                 <tr><td><b><?php echo h($k); ?></b><?php echo $v['aVous'] ? ' <span class="badge b-P">à vous</span>' : ''; ?></td>
                     <td><?php echo $v['positions'] ? h(implode(', ', $v['positions'])) : '—'; ?></td>
                     <td class="num"><?php echo $nb($v['clics']); ?></td>
-                    <td class="num"><?php echo $sch['ok'] ? $nb($v['signes']) : '—'; ?></td>
-                    <td class="num"><?php echo $sch['ok'] ? '<b>' . $nb($v['nous']) . '</b>' : '—'; ?></td>
-                    <td class="num"><?php echo !$sch['ok'] ? '—' : ($totVos ? ($np ? '<b>' . $pc($np, $totVos) . '</b>' : '<span class="muted">0 %</span>') . ' <span class="muted">(' . $nb($np) . ')</span>' : '<span class="muted">—</span>'); ?></td></tr>
+                    <td class="num"><?php echo $sch['ok'] ? $nb($ns) : '—'; ?></td>
+                    <td class="num"><?php echo $sch['ok'] ? '<b>' . $nb($np) . '</b>' : '—'; ?></td>
+                    <td class="num"><?php echo !$sch['ok'] ? '—' : ($totVos ? ($np ? '<b>' . $pc($np, $totVos) . '</b>' : '<span class="muted">0 %</span>') : '<span class="muted">—</span>'); ?></td></tr>
             <?php endforeach; ?>
         </tbody></table></div>
         <?php if ($sch['ok'] && $totVos): ?>
