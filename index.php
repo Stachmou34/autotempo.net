@@ -2524,24 +2524,34 @@ if ($vue === 'renouvellements') {
 // =================================================================
 if ($vue === 'clics') {
     date_default_timezone_set('Europe/Paris'); // heures du fichier de clics = heure de Paris ; signatures en secondes (absolues)
-    // Réglage du chemin du fichier (si le site ne le trouve pas tout seul).
-    $msgChemin = '';
+    // Accès au fichier de clics : chemin sur ce serveur, ou clics_export.php déposé sur jlassure.com (avec une clé propre à ce site).
+    $msgChemin = ''; $reg = clicsReglages();
     if (isset($_POST['clics_chemin'])) {
         $ch = trim((string) $_POST['clics_chemin']);
         if (!jetonOk()) { $msgChemin = 'Session expirée, réessayez.'; }
-        elseif (!preg_match('/\.log$/', $ch) || !@is_file($ch)) { $msgChemin = 'Fichier introuvable : ' . $ch; }
-        elseif (!@is_readable($ch)) { $msgChemin = 'Le site ne peut pas lire ce fichier (droits).'; }
+        elseif (!preg_match('/\.log$/', $ch)) { $msgChemin = 'Le chemin doit se terminer par ' . CLICS_FICHIER . '.'; }
+        elseif (($diag = clicsDiagChemin($ch)) !== 'ok') { $msgChemin = $ch . ' : ' . $diag . '. Utilisez plutôt la lecture par jlassure.com.'; }
+        else { $reg['chemin'] = $ch; if (clicsEcrireReglages($reg)) { header('Location: ?vue=clics'); exit; } $msgChemin = 'Impossible d\'enregistrer le réglage (' . clicsReglage() . ').'; }
+    }
+    if (isset($_POST['clics_export'])) {
+        $url = trim((string) $_POST['clics_url']);
+        if (!jetonOk()) { $msgChemin = 'Session expirée, réessayez.'; }
+        elseif (!preg_match('#^https?://[^/\s]+/\S*\.php$#', $url)) { $msgChemin = 'Adresse invalide : elle doit finir par clics_export.php.'; }
         else {
-            $ini = clicsReglage(); if (!is_dir(dirname($ini))) { @mkdir(dirname($ini), 0700, true); }
-            if (@file_put_contents($ini, 'chemin = "' . str_replace('"', '', $ch) . '"' . "\n") !== false) {
-                @chmod($ini, 0600); header('Location: ?vue=clics'); exit;
+            if (empty($reg['cle'])) { $reg['cle'] = function_exists('random_bytes') ? bin2hex(random_bytes(16)) : bin2hex(openssl_random_pseudo_bytes(16)); }
+            $reg['url'] = $url;
+            if (!clicsEcrireReglages($reg)) { $msgChemin = 'Impossible d\'enregistrer le réglage (' . clicsReglage() . ').'; }
+            else {
+                while (ob_get_level() > 0) { ob_end_clean(); }
+                header('Content-Type: application/octet-stream');
+                header('Content-Disposition: attachment; filename="clics_export.php"');
+                echo clicsScriptExport($reg['cle']); exit;
             }
-            $msgChemin = 'Impossible d\'enregistrer le réglage (' . $ini . ').';
         }
     }
     $fenetres = array(1 => '1 h', 6 => '6 h', 24 => '24 h', 72 => '3 jours');
     $fenH = (isset($_GET['fen']) && isset($fenetres[(int) $_GET['fen']])) ? (int) $_GET['fen'] : 24;
-    $src = clicsSource();
+    $src = clicsSource($date_deb, $date_fin);
     $hm = function ($t) { return date('d/m', $t) . ' ' . date('H:i', $t); };
     $duree = function ($s) {
         if ($s === null) { return '—'; }
@@ -2557,15 +2567,29 @@ if ($vue === 'clics') {
     echo '</select><noscript><button class="btn btn-sec">OK</button></noscript></form> qui suivent le clic.</div></div>';
 
     if ($src['chemin'] === '') {
-        echo '<div class="box"><p class="no">' . h($src['erreur']) . '</p><p>Emplacements essayés :</p><ul class="cl-essais">';
-        foreach ($src['essais'] as $f => $etat) { echo '<li><code>' . h($f) . '</code> : ' . h($etat) . '</li>'; }
-        echo '</ul>';
+        $urlReg = !empty($reg['url']) ? $reg['url'] : CLICS_URL_DEFAUT;
+        echo '<div class="box cl-box"><h2>Le site n\'a pas encore accès au fichier de clics</h2><p class="no">' . h($src['erreur']) . '</p>';
         if ($msgChemin) { echo '<div class="alert err">' . h($msgChemin) . '</div>'; }
-        echo '<form method="post" class="cl-chemin"><input type="hidden" name="csrf" value="' . h(jeton()) . '">'
-           . '<label>Chemin complet du fichier sur le serveur (visible dans le gestionnaire de fichiers cPanel, par ex. <code>/home/compte/public_html/' . CLICS_FICHIER . '</code>)'
-           . '<input class="champ" type="text" name="clics_chemin" required placeholder="/home/…/public_html/' . CLICS_FICHIER . '"></label>'
-           . '<button type="submit" class="btn">Enregistrer</button></form>'
-           . '<p class="muted" style="font-size:13px">Si le fichier est sur un autre compte du serveur, il doit être lisible par le site (droits 644).</p></div>';
+        if (empty($reg['url'])) {
+            echo '<p>autotempo.net et jlassure.com sont deux comptes séparés du même serveur : ce site ne voit que ses propres dossiers.</p>';
+        }
+        echo '<h3>Solution conseillée : lire le fichier par jlassure.com</h3><ol class="cl-etapes">'
+           . '<li>Téléchargez <b>clics_export.php</b> avec le bouton ci-dessous. Il contient une clé secrète propre à ce site'
+           . (!empty($reg['cle']) ? ' (la même à chaque téléchargement)' : '') . '.</li>'
+           . '<li>Déposez-le sur <b>jlassure.com</b>, dans le <b>même dossier que ' . CLICS_FICHIER . '</b> (public_html), avec le gestionnaire de fichiers cPanel du compte jlassure.</li>'
+           . '<li>Revenez sur cette page : les clics s\'afficheront.</li></ol>'
+           . '<form method="post" class="cl-form"><input type="hidden" name="csrf" value="' . h(jeton()) . '">'
+           . '<label>Adresse du fichier une fois déposé<input class="champ" type="url" name="clics_url" value="' . h($urlReg) . '" required></label>'
+           . '<button type="submit" name="clics_export" value="1" class="btn">Télécharger clics_export.php</button></form>'
+           . '<p class="cl-aide muted">Il ne fait que lire ' . CLICS_FICHIER . ' et ne répond qu\'à une demande portant la clé ; sans elle, il répond « interdit ».</p>';
+        echo '<details class="cl-plus"><summary>Autre solution : le chemin du fichier sur ce serveur</summary>'
+           . '<form method="post" class="cl-form"><input type="hidden" name="csrf" value="' . h(jeton()) . '">'
+           . '<label>Chemin complet (gestionnaire de fichiers cPanel)<input class="champ" type="text" name="clics_chemin" required placeholder="/home/…/public_html/' . CLICS_FICHIER . '"></label>'
+           . '<button type="submit" class="btn btn-sec">Enregistrer</button></form>'
+           . '<p class="cl-aide muted">Ne fonctionne que si ce compte a le droit de lire le dossier de jlassure.com.</p></details>';
+        echo '<details class="cl-plus"><summary>Emplacements essayés</summary><ul class="cl-essais">';
+        foreach ($src['essais'] as $f => $etat) { echo '<li><code>' . h($f) . '</code> : ' . h($etat) . '</li>'; }
+        echo '</ul></details></div>';
         echo '</main></div></div></body></html>'; exit;
     }
 
@@ -2707,7 +2731,7 @@ if ($vue === 'clics') {
         </tbody></table></div></div>
         <?php endif;
     }
-    echo '<p class="tools">Fichier <code>' . h($src['chemin']) . '</code> · ' . number_format($lu['total'], 0, ',', ' ') . ' lignes'
+    echo '<p class="tools">' . (strpos($src['origine'], 'http') === 0 ? 'Clics lus par <code>' . h($src['origine']) . '</code>' : 'Fichier <code>' . h($src['origine']) . '</code>') . ' · ' . number_format($lu['total'], 0, ',', ' ') . ' lignes'
        . ($lu['dernier'] !== '' ? ', dernier clic le ' . h(dateFr(substr($lu['dernier'], 0, 10)) . ' à ' . substr($lu['dernier'], 11, 5)) : '')
        . ($lu['ignorees'] ? ' · ' . $lu['ignorees'] . ' ligne(s) illisible(s) ignorée(s)' : '')
        . ($sch['ok'] ? ' · signatures : <a href="?t=jl_signature">jl_signature</a>.' . h($sch['ip']) . ' (IP), .' . h($sch['date']) . ' (date' . ($sch['dateType'] === 'unix' ? ' en secondes' : '') . '), .' . h($sch['lien'])

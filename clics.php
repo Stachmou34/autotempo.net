@@ -11,35 +11,128 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && basename($_SERVER['SCRIPT_FILENAME']) 
 define('CLICS_FICHIER', 'partenaires_clics.log');
 define('CLICS_TOLERANCE', 300); // une signature jusqu'à 5 min AVANT le clic est acceptée (horloges des deux sites)
 
-/** Fichier de réglage (hors public_html) : chemin du fichier de clics s'il n'est pas trouvé tout seul. */
+/** Fichier de réglage (hors public_html) : chemin du fichier de clics, ou adresse et clé de clics_export.php sur jlassure.com. */
 function clicsReglage() { return dirname(dirname(__FILE__)) . '/mcj_api_data/clics.ini'; }
+function clicsReglages() { $f = clicsReglage(); $c = is_file($f) ? @parse_ini_file($f) : false; return is_array($c) ? $c : array(); }
+function clicsEcrireReglages($c) {
+    $f = clicsReglage(); if (!is_dir(dirname($f))) { @mkdir(dirname($f), 0700, true); }
+    $txt = ''; foreach ($c as $k => $v) { if ($v !== '' && $v !== null) { $txt .= $k . ' = "' . str_replace(array('"', "\n", "\r"), '', $v) . '"' . "\n"; } }
+    if (@file_put_contents($f, $txt) === false) { return false; }
+    @chmod($f, 0600); return true;
+}
+define('CLICS_URL_DEFAUT', 'https://www.jlassure.com/clics_export.php');
+
+/** Pourquoi un chemin n'est pas lisible : absent, droits, ou hors des dossiers permis à ce compte (open_basedir). */
+function clicsDiagChemin($f) {
+    $ob = (string) ini_get('open_basedir');
+    if ($ob !== '') {
+        $permis = false;
+        foreach (explode(PATH_SEPARATOR, $ob) as $d) { $d = rtrim($d, '/'); if ($d !== '' && strpos($f, $d . '/') === 0) { $permis = true; } }
+        if (!$permis) { return 'hors des dossiers que ce site a le droit de lire (' . $ob . ')'; }
+    }
+    if (!@is_file($f)) { return @is_dir(dirname($f)) ? 'absent' : 'introuvable ou invisible depuis ce compte'; }
+    if (!@is_readable($f)) { return 'illisible (droits du fichier)'; }
+    return 'ok';
+}
 
 /**
- * Cherche le fichier de clics : chemin réglé, puis public_html du site, puis les public_html du serveur (jlassure.com est
- * hébergé sur le même serveur). Renvoie array('chemin' => …, 'erreur' => '', 'essais' => array(chemin => état)).
+ * Récupère le fichier de clics des jours $deb à $fin.
+ * 1) sur le disque : chemin réglé, public_html du site, public_html des comptes du serveur ;
+ * 2) sinon par jlassure.com : clics_export.php (déposé à côté du fichier) avec la clé réglée ; la réponse est gardée 5 min.
+ * Renvoie array('chemin' (fichier local à lire), 'origine' (texte affiché), 'erreur', 'essais' => array(lieu => état)).
  */
-function clicsSource() {
-    $essais = array();
+function clicsSource($deb, $fin) {
+    $essais = array(); $reg = clicsReglages();
     $essayer = function ($f) use (&$essais) {
         if (isset($essais[$f])) { return false; }
-        if (!@is_file($f)) { $essais[$f] = 'absent'; return false; }
-        if (!@is_readable($f)) { $essais[$f] = 'illisible (droits du fichier)'; return false; }
-        $essais[$f] = 'ok'; return true;
+        $essais[$f] = clicsDiagChemin($f);
+        return $essais[$f] === 'ok';
     };
     $proches = array();
-    $ini = clicsReglage();
-    if (is_file($ini)) { $c = @parse_ini_file($ini); if ($c && !empty($c['chemin'])) { $proches[] = $c['chemin']; } }
+    if (!empty($reg['chemin'])) { $proches[] = $reg['chemin']; }
     $proches[] = dirname(__FILE__) . '/' . CLICS_FICHIER;
     $proches[] = dirname(dirname(__FILE__)) . '/' . CLICS_FICHIER;
-    foreach ($proches as $f) { if ($essayer($f)) { return array('chemin' => $f, 'erreur' => '', 'essais' => $essais); } }
-    // Sinon : les public_html des comptes du serveur (jlassure.com est hébergé sur le même serveur).
+    foreach ($proches as $f) { if ($essayer($f)) { return array('chemin' => $f, 'origine' => $f, 'erreur' => '', 'essais' => $essais); } }
+    if (!empty($reg['url']) && !empty($reg['cle'])) {
+        $t = clicsTelecharger($reg['url'], $reg['cle'], $deb, $fin);
+        $essais[$reg['url']] = $t['erreur'] === '' ? 'ok' : $t['erreur'];
+        if ($t['erreur'] === '') { return array('chemin' => $t['fichier'], 'origine' => $reg['url'], 'erreur' => '', 'essais' => $essais); }
+        return array('chemin' => '', 'origine' => '', 'erreur' => 'jlassure.com ne renvoie pas les clics : ' . $t['erreur'], 'essais' => $essais);
+    }
     foreach (array('/home/*/public_html/', '/home/*/public_html/*/', '/home/*/*/') as $motif) {
         $g = @glob($motif . CLICS_FICHIER);
-        if ($g) { foreach ($g as $f) { if ($essayer($f)) { return array('chemin' => $f, 'erreur' => '', 'essais' => $essais); } } }
+        if ($g) { foreach ($g as $f) { if ($essayer($f)) { return array('chemin' => $f, 'origine' => $f, 'erreur' => '', 'essais' => $essais); } } }
     }
-    $illisible = in_array('illisible (droits du fichier)', $essais, true);
-    return array('chemin' => '', 'essais' => $essais,
-                 'erreur' => $illisible ? 'Le fichier existe mais le site ne peut pas le lire.' : 'Fichier ' . CLICS_FICHIER . ' introuvable.');
+    return array('chemin' => '', 'origine' => '', 'essais' => $essais,
+                 'erreur' => in_array('illisible (droits du fichier)', $essais, true) ? 'Le fichier existe mais le site ne peut pas le lire.'
+                                                                                     : 'Fichier ' . CLICS_FICHIER . ' introuvable depuis ce compte.');
+}
+
+/**
+ * Demande à clics_export.php (jlassure.com) les lignes des jours $deb à $fin ; la clé part dans l'en-tête X-Cle.
+ * Réponse gardée 5 min dans mcj_api_data/clics_cache (hors public_html). Renvoie array('fichier', 'erreur').
+ */
+function clicsTelecharger($url, $cle, $deb, $fin) {
+    $dir = dirname(dirname(__FILE__)) . '/mcj_api_data/clics_cache';
+    if (!is_dir($dir)) { @mkdir($dir, 0700, true); }
+    $fichier = $dir . '/' . md5($url . '|' . $deb . '|' . $fin) . '.log';
+    if (is_file($fichier) && filemtime($fichier) > time() - 300) { return array('fichier' => $fichier, 'erreur' => ''); }
+    foreach ((array) @glob($dir . '/*.log') as $vieux) { if (is_file($vieux) && filemtime($vieux) < time() - 86400) { @unlink($vieux); } }
+    if (!function_exists('curl_init')) { return array('fichier' => '', 'erreur' => 'curl absent du PHP de ce site'); }
+    $u = parse_url($url);
+    if (!$u || empty($u['host']) || !in_array(isset($u['scheme']) ? $u['scheme'] : '', array('http', 'https'), true)) { return array('fichier' => '', 'erreur' => 'adresse invalide'); }
+    $tmp = $fichier . '.part'; $h = @fopen($tmp, 'w');
+    if (!$h) { return array('fichier' => '', 'erreur' => 'impossible d\'écrire dans ' . $dir); }
+    $opts = array(CURLOPT_FILE => $h, CURLOPT_HTTPHEADER => array('X-Cle: ' . $cle), CURLOPT_TIMEOUT => 60, CURLOPT_CONNECTTIMEOUT => 10,
+                  CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4, CURLOPT_FOLLOWLOCATION => false);
+    $port = isset($u['port']) ? (int) $u['port'] : ($u['scheme'] === 'https' ? 443 : 80);
+    $ip = (filter_var($u['host'], FILTER_VALIDATE_IP) || !function_exists('qontoResoudre')) ? '' : qontoResoudre($u['host']);
+    if ($ip !== '') { $opts[CURLOPT_RESOLVE] = array($u['host'] . ':' . $port . ':' . $ip); }
+    $sep = strpos($url, '?') === false ? '?' : '&';
+    $ch = curl_init($url . $sep . 'deb=' . rawurlencode($deb) . '&fin=' . rawurlencode($fin));
+    curl_setopt_array($ch, $opts);
+    $ok = curl_exec($ch); $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch);
+    $vers = defined('CURLINFO_REDIRECT_URL') ? (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL) : '';
+    curl_close($ch); fclose($h);
+    if ($ok === false) { @unlink($tmp); return array('fichier' => '', 'erreur' => 'connexion impossible (' . $err . ')'); }
+    if ($code !== 200) {
+        $corps = substr((string) @file_get_contents($tmp), 0, 200); @unlink($tmp);
+        if ($code === 403) { return array('fichier' => '', 'erreur' => 'clé refusée : le clics_export.php déposé ne correspond pas à la clé de ce site (téléchargez-le à nouveau)'); }
+        if ($code === 404 && strpos($corps, 'partenaires_clics.log') !== false) { return array('fichier' => '', 'erreur' => 'clics_export.php répond, mais ne trouve pas ' . CLICS_FICHIER . ' à côté de lui'); }
+        if ($code === 404) { return array('fichier' => '', 'erreur' => 'clics_export.php introuvable à cette adresse (HTTP 404)'); }
+        if ($code >= 300 && $code < 400) { // pas de redirection suivie : la clé ne doit partir que vers l'adresse réglée
+            return array('fichier' => '', 'erreur' => 'l\'adresse redirige' . ($vers !== '' ? ' vers ' . strtok($vers, '?') : '') . ' : indiquez cette adresse-là et téléchargez à nouveau le fichier');
+        }
+        return array('fichier' => '', 'erreur' => 'réponse HTTP ' . $code);
+    }
+    @rename($tmp, $fichier);
+    return array('fichier' => $fichier, 'erreur' => '');
+}
+
+/** Script à déposer sur jlassure.com, à côté de partenaires_clics.log : renvoie les lignes demandées, seulement avec la clé. */
+function clicsScriptExport($cle) {
+    return "<?php\n"
+        . "// Export des clics partenaires (partenaires_clics.log) pour l'onglet « Clics partenaires » d'autotempo.net.\n"
+        . "// Lecture seule. Répond uniquement à une requête portant la clé ci-dessous dans l'en-tête X-Cle. A déposer à côté du fichier .log.\n"
+        . "define('CLE', '" . preg_replace('/[^a-f0-9]/', '', $cle) . "');\n"
+        . "header('X-Robots-Tag: noindex, nofollow'); header('Cache-Control: no-store');\n"
+        . "\$cle = isset(\$_SERVER['HTTP_X_CLE']) ? (string) \$_SERVER['HTTP_X_CLE'] : '';\n"
+        . "\$ok = strlen(CLE) >= 32 && strlen(\$cle) === strlen(CLE);\n"
+        . "if (\$ok) { \$d = 0; for (\$i = 0; \$i < strlen(CLE); \$i++) { \$d |= ord(CLE[\$i]) ^ ord(\$cle[\$i]); } \$ok = (\$d === 0); }\n"
+        . "if (!\$ok) { header('HTTP/1.1 403 Forbidden'); exit; }\n"
+        . "\$f = dirname(__FILE__) . '/" . CLICS_FICHIER . "';\n"
+        . "if (!is_readable(\$f)) { header('HTTP/1.1 404 Not Found'); echo '" . CLICS_FICHIER . " introuvable'; exit; }\n"
+        . "\$jour = function (\$k, \$def) { return (isset(\$_GET[\$k]) && preg_match('/^\\\\d{4}-\\\\d{2}-\\\\d{2}\$/', \$_GET[\$k])) ? \$_GET[\$k] : \$def; };\n"
+        . "\$deb = \$jour('deb', '0000-00-00'); \$fin = \$jour('fin', '9999-12-31');\n"
+        . "header('Content-Type: text/plain; charset=utf-8');\n"
+        . "\$h = fopen(\$f, 'r'); \$total = 0; \$dernier = '';\n"
+        . "while ((\$l = fgets(\$h)) !== false) {\n"
+        . "    if (trim(\$l) === '') { continue; }\n"
+        . "    \$total++; \$j = substr(\$l, 0, 10);\n"
+        . "    if (preg_match('/^\\\\d{4}-\\\\d{2}-\\\\d{2}\$/', \$j)) { \$dernier = substr(\$l, 0, 19); if (\$j >= \$deb && \$j <= \$fin) { echo \$l; } }\n"
+        . "}\n"
+        . "fclose(\$h);\n"
+        . "echo '# total=' . \$total . ' dernier=' . \$dernier . \"\\n\";\n";
 }
 
 /** Découpe une ligne du fichier ; null si elle n'a pas le format attendu. */
@@ -64,11 +157,12 @@ function clicsLigne($ligne) {
 
 /** Clics du fichier dont le jour est entre $deb et $fin (AAAA-MM-JJ), dans l'ordre du fichier, et nombre de lignes ignorées. */
 function clicsLire($chemin, $deb, $fin) {
-    $out = array(); $ignorees = 0; $total = 0; $dernier = '';
+    $out = array(); $ignorees = 0; $total = 0; $dernier = ''; $meta = null;
     $h = @fopen($chemin, 'r');
     if (!$h) { return array('clics' => array(), 'ignorees' => 0, 'total' => 0, 'dernier' => ''); }
     while (($l = fgets($h)) !== false) {
         if (trim($l) === '') { continue; }
+        if (preg_match('/^# total=(\d+) dernier=(.*)$/', trim($l), $m)) { $meta = array((int) $m[1], trim($m[2])); continue; }
         $total++;
         $j = substr($l, 0, 10);
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $j)) { $ignorees++; continue; }
@@ -79,6 +173,7 @@ function clicsLire($chemin, $deb, $fin) {
         $out[] = $c;
     }
     fclose($h);
+    if ($meta) { $total = $meta[0]; $dernier = $meta[1]; } // fichier venu de jlassure.com : chiffres du fichier complet
     usort($out, function ($a, $b) { return $a['t'] - $b['t']; });
     return array('clics' => $out, 'ignorees' => $ignorees, 'total' => $total, 'dernier' => $dernier);
 }
