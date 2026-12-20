@@ -2916,26 +2916,25 @@ foreach ($lignes as $l) { $totListe['banque'] += $l['banque']; $totListe['rcdr']
 $totListe['retro'] = $totListe['rcdr'] + $totListe['hono'];
 $libSoc = $soc_filtre === 'TOUTES' ? 'toutes sociétés' : $soc_filtre;
 
-// ── Tableau de bord : chiffres clés (mêmes calculs que l'onglet Activité) et rétro réalisée ──
+// ── Tableau de bord : chiffres réels (contrats, rétro, règlements) d'aujourd'hui, de la semaine, du mois et de l'année ──
 if ($modeListe === 'tableau') {
     $now = time();
-    $horodatages = function ($sql, $params) use ($pdo) {
-        $st = $pdo->prepare($sql); $st->execute($params); $out = array();
-        foreach ($st->fetchAll() as $r) { $t = strtotime($r['d']); if ($t) { $out[] = $t; } }
-        return $out;
-    };
-    $debut = activiteDebut($now);
-    $mcj = array();
+    // Contrats validés (statut V) demandés depuis le début de chaque période jusqu'à maintenant, chacun compté une fois
+    // (même comptage que l'onglet Activité). Pas de prévision : seulement la réalité.
+    $debuts = array('jour' => date('Y-m-d', $now),
+                    'semaine' => date('Y-m-d', mktime(0, 0, 0, (int) date('n', $now), (int) date('j', $now) - ((int) date('N', $now) - 1), (int) date('Y', $now))),
+                    'mois' => date('Y-m-01', $now), 'annee' => date('Y-01-01', $now));
+    $reelP = array('jour' => 0, 'semaine' => 0, 'mois' => 0, 'annee' => 0);
     if ($idsUsed) {
         $in = implode(',', array_fill(0, count($idsUsed), '?'));
-        $p = $idsUsed; $p[] = $debut;
-        $mcj = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?", $p);
+        $st = $pdo->prepare("SELECT g.date_demande AS d FROM jl_garantie g WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?");
+        $p = $idsUsed; $p[] = min($debuts) . ' 00:00:00'; $st->execute($p);
+        foreach ($st->fetchAll() as $r) {
+            $t = strtotime($r['d']); if (!$t || $t > $now) { continue; }
+            $j = date('Y-m-d', $t);
+            foreach ($debuts as $k => $d0) { if ($j >= $d0) { $reelP[$k]++; } }
+        }
     }
-    $gp = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
-                        WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?", array($debut));
-    $saison = array(); foreach ($gp as $t) { if ($t <= $now) { $d = date('Y-m-d', $t); $saison[$d] = (isset($saison[$d]) ? $saison[$d] : 0) + 1; } }
-    $A = activiteCalcul($mcj, $now, $saison, dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/mcj-' . md5(implode(',', $idsUsed)) . '-' . date('Y-m-d', $now) . '.json');
-    $P = $A['periodes'];
 
     // Rétro et règlements de chaque carte : exactement ceux du Bordereau sur la même période (mêmes lignes, mêmes bornes,
     // même calcul) ; le lien de la carte ouvre ce Bordereau. Le nombre de contrats de la carte, lui, compte chaque contrat
@@ -2968,14 +2967,10 @@ if ($modeListe === 'tableau') {
     );
     ?>
     <div class="tb-cartes">
-    <?php foreach ($cartes as $k => $c): $v = $P[$k]; ?>
+    <?php foreach ($cartes as $k => $c): $nbC = $reelP[$k]; ?>
         <div class="tb-carte<?php echo $k === 'jour' ? ' une' : ''; ?>">
             <div class="tb-lib"><?php echo h($c[0]); ?> <span><?php echo h($c[1]); ?></span></div>
-            <div class="tb-val"><?php echo $n0($v['reel']); ?> <small>contrat<?php echo $v['reel'] > 1 ? 's' : ''; ?></small></div>
-            <div class="tb-prev"><?php if ($v['prevision'] !== null): ?>
-                <?php echo $k === 'annee' ? 'prévu au 31/12' : 'prévu'; ?> <b><?php echo $n0($v['prevision']); ?></b>
-                <span>(<?php echo $n0($v['fourchette'][0]); ?>–<?php echo $n0($v['fourchette'][1]); ?>)</span>
-            <?php else: ?>&nbsp;<?php endif; ?></div>
+            <div class="tb-val"><?php echo $n0($nbC); ?> <small>contrat<?php echo $nbC > 1 ? 's' : ''; ?></small></div>
             <div class="tb-retro"><span>Rétro</span><b><?php echo euros($retroP[$k]); ?></b></div>
             <a class="tb-lien" href="?vue=bordereau&amp;per=<?php echo $k; ?>" title="Ouvrir le Bordereau sur la même période"><?php echo $n0($reglP[$k]); ?> règlement<?php echo $reglP[$k] > 1 ? 's' : ''; ?> au Bordereau <span aria-hidden="true">→</span></a>
         </div>
