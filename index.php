@@ -5,6 +5,7 @@
 // ===================================================================
 error_reporting(E_ALL);
 ini_set('display_errors', '1'); // TODO: '0' en production
+date_default_timezone_set('Europe/Paris'); // dates et heures du site à l'heure de Paris (le serveur est en UTC)
 ini_set('serialize_precision', '-1'); // nombres JSON courts (159.37) quel que soit le php.ini
 ini_set('session.cookie_httponly', '1');
 session_start();
@@ -2229,38 +2230,35 @@ if ($vue === 'devis') {
         <div class="stat"><b><?php echo euros($totRetro); ?></b><span>Rétro estimée cumulée</span></div>
         <div class="stat"><b style="color:#1a7d49"><?php echo $nbPaye; ?></b><span>Dont contrat payé ensuite (même plaque)</span></div>
     </div>
-    <p><a href="<?php echo h(lienCsv()); ?>" style="display:inline-block;background:#1a7d49;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none">⬇ Exporter en CSV</a></p>
+    <p><a class="btn btn-vert" href="<?php echo h(lienCsv()); ?>">⬇ Exporter en CSV</a></p>
 
     <?php if (!$rows): ?>
         <p class="muted">Aucun devis en attente sur cette période.</p>
     <?php else: ?>
     <div style="overflow:auto">
-    <table data-m="cartes" data-titre="4" data-fort="8" data-large="6,7,11">
+    <table class="dv-table" data-m="cartes" data-titre="3" data-fort="6" data-large="4,5,8">
         <thead><tr>
-            <th>Date</th><th>N° devis</th><th>Société</th><th>Client</th><th>Ville</th><th>Contact</th>
-            <th>Véhicule</th><th class="num">Rétro est.</th><th>Payé ensuite ?</th><th class="ctr">Ancienneté</th><th>Note</th>
+            <th>Date</th><th>Devis</th><th>Client</th><th>Contact</th><th>Véhicule</th><th class="num">Rétro est.</th><th>Payé ensuite ?</th><th>Note</th>
         </tr></thead>
         <tbody>
         <?php foreach ($rows as $r):
             $veh = trim($r['marque'] . ' ' . $r['modele']);
-            $age = floor(($aujourdhui - strtotime($r['date_demande'])) / 86400);
+            $age = max(0, (int) floor(($aujourdhui - strtotime(substr($r['date_demande'], 0, 10))) / 86400));
             $soc = isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['societe'] : '';
             $mb = isset($apMap[(int) $r['id_app']]) ? $apMap[(int) $r['id_app']]['mb'] : 0;
             $paye = $plaquePayee($r);
             $bg = $paye ? '#dcf5e8' : (($age > 7) ? '#fff2d9' : '#fff');
+            $note = noteFmt($r['note']);
         ?>
             <tr style="background:<?php echo $bg; ?>">
-                <td><?php echo dateFr($r['date_demande']); ?></td>
-                <td><a href="#" onclick="chercherJl(this.getAttribute('data-ng'));return false;" data-ng="<?php echo h($r['num_garantie']); ?>" title="Rechercher ce devis dans JLASSURE"><?php echo h($r['num_garantie']); ?> ↗</a></td>
-                <td><?php echo h($soc); ?></td>
-                <td><?php echo h(trim($r['cnom'] . ' ' . $r['cprenom'])); ?></td>
-                <td><?php echo h($r['cville']); ?></td>
-                <td><?php echo ($r['cmobile'] !== '' && $r['cmobile'] !== null) ? '<a href="tel:' . h(preg_replace('/[^0-9+]/', '', $r['cmobile'])) . '">' . h($r['cmobile']) . '</a>' : ''; ?><?php echo ($r['cmail'] !== '' && $r['cmail'] !== null) ? '<br><a class="muted" href="mailto:' . h($r['cmail']) . '">' . h($r['cmail']) . '</a>' : ''; ?></td>
-                <td><?php echo h($r['immat']); ?><?php echo $veh !== '' ? ' <span class="muted">' . h($veh) . '</span>' : ''; ?></td>
-                <td class="num"><?php echo euros($retroDevis($r, $mb)); ?></td>
-                <td><?php if ($paye): ?><span style="background:#1a7d49;color:#fff;padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap" title="Contrat payé pour cette plaque, demandé le <?php echo h(dateFr($paye['dd'])); ?> (après ce devis), effet <?php echo h(dateFr($paye['de'])); ?>">💰 <?php echo h($paye['nc']); ?></span><?php else: ?><span class="muted">—</span><?php endif; ?></td>
-                <td class="ctr"><?php echo (int) $age; ?> j</td>
-                <td style="white-space:normal;max-width:280px;font-size:12px"><?php echo nl2br(h(noteFmt($r['note']))); ?></td>
+                <td class="dv-date"><?php echo dateFr($r['date_demande']); ?><small><?php echo $age === 0 ? 'aujourd\'hui' : ($age === 1 ? 'hier' : 'il y a ' . $age . ' j'); ?></small></td>
+                <td><a href="#" onclick="chercherJl(this.getAttribute('data-ng'));return false;" data-ng="<?php echo h($r['num_garantie']); ?>" title="Rechercher ce devis dans JLASSURE"><?php echo h($r['num_garantie']); ?> ↗</a><small><?php echo h($soc); ?></small></td>
+                <td><b><?php echo h(trim($r['cnom'] . ' ' . $r['cprenom'])); ?></b><small><?php echo h($r['cville']); ?></small></td>
+                <td class="dv-contact"><?php echo ($r['cmobile'] !== '' && $r['cmobile'] !== null) ? '<a href="tel:' . h(preg_replace('/[^0-9+]/', '', $r['cmobile'])) . '">' . h($r['cmobile']) . '</a>' : ''; ?><?php echo ($r['cmail'] !== '' && $r['cmail'] !== null) ? '<small><a class="muted" href="mailto:' . h($r['cmail']) . '">' . h($r['cmail']) . '</a></small>' : ''; ?></td>
+                <td><?php echo h($r['immat']); ?><?php echo $veh !== '' ? '<small>' . h($veh) . '</small>' : ''; ?></td>
+                <td class="num dv-retro"><?php echo euros($retroDevis($r, $mb)); ?></td>
+                <td><?php if ($paye): ?><span class="badge b-P" title="Contrat payé pour cette plaque, demandé le <?php echo h(dateFr($paye['dd'])); ?> (après ce devis), effet <?php echo h(dateFr($paye['de'])); ?>">Payé</span><small><?php echo h($paye['nc']); ?></small><?php else: ?><span class="muted">—</span><?php endif; ?></td>
+                <td class="dv-note"><?php echo $note !== '' ? nl2br(h($note)) : '<span class="muted">—</span>'; ?></td>
             </tr>
         <?php endforeach; ?>
         </tbody>
