@@ -27,6 +27,7 @@ try {
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 } catch (Exception $e) {
+    if (function_exists('alerteBase')) { alerteBase($EMAIL_TO, $EMAIL_FROM); } // passage toutes les 10 minutes seulement (cron_devis.php)
     fwrite(STDERR, 'Connexion DB : ' . $e->getMessage() . "\n"); exit(1);
 }
 

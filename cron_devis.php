@@ -6,8 +6,14 @@
  *
  * Cron (cPanel) :  * / 10 * * * *   php /home/autotemnet/public_html/cron_devis.php
  */
+require __DIR__ . '/alerte_ventes.php';
 require __DIR__ . '/cron_common.php';
 if (!$ids) { fwrite(STDERR, "Aucun apporteur REYNARD\n"); exit(0); }
+
+// Alerte « plus aucune vente » (un problème ici ne doit jamais bloquer les e-mails de devis).
+try { surveillerVentes($pdo, $ids, $apInfo, $EMAIL_TO, $EMAIL_FROM); }
+catch (Exception $e) { logCron('alerte_ventes', 'ERREUR : ' . $e->getMessage()); }
+catch (Throwable $e) { logCron('alerte_ventes', 'ERREUR : ' . $e->getMessage()); }
 
 $stateFile = __DIR__ . '/.last_devis';
 $last = is_file($stateFile) ? (int) trim(file_get_contents($stateFile)) : 0;
