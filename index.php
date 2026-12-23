@@ -4,13 +4,19 @@
 //  Source JLASSURE. Fichier unique. Secrets dans db.ini / auth.ini (403).
 // ===================================================================
 error_reporting(E_ALL);
-ini_set('display_errors', '1'); // TODO: '0' en production
+ini_set('display_errors', '0'); ini_set('log_errors', '1'); // jamais de détail technique (chemins, SQL) à l'écran : journal PHP du serveur
 date_default_timezone_set('Europe/Paris'); // dates et heures du site à l'heure de Paris (le serveur est en UTC)
 ini_set('serialize_precision', '-1'); // nombres JSON courts (159.37) quel que soit le php.ini
 ini_set('session.cookie_httponly', '1');
 session_start();
 header('Content-Type: text/html; charset=utf-8');
-ob_start(); // bufferise la sortie : permet de basculer en CSV à la demande
+ob_start('sortieCompressee'); // bufferise la sortie (permet de basculer en CSV à la demande) et compresse la page
+register_shutdown_function(function () { // erreur fatale : un message clair plutôt qu'une page blanche
+    $e = error_get_last();
+    if ($e && in_array($e['type'], array(E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR), true)) {
+        echo '<p style="font-family:sans-serif;padding:24px">Une erreur technique empêche d\'afficher cette page. Le détail est dans le journal d\'erreurs PHP du serveur.</p>';
+    }
+});
 $EXPORT = isset($_GET['export']) ? $_GET['export'] : '';
 
 $APPORTEUR = 'REYNARD';       // nom recherché dans la base JLASSURE
@@ -20,6 +26,21 @@ $DIR       = dirname(__FILE__);
 $dbFile    = $DIR . '/db.ini';
 $authFile  = $DIR . '/auth.ini';
 
+/**
+ * Compresse la page envoyée (gzip) si le navigateur l'accepte : le serveur ne le fait pas, et la liste de l'année dépasse 1 Mo.
+ * Un tampon jeté (export CSV, téléchargement) n'est pas compressé ; rien non plus si PHP ou Apache compresse déjà.
+ */
+function sortieCompressee($html, $phase) {
+    if ($phase & PHP_OUTPUT_HANDLER_CLEAN) { return ''; }
+    $complet = ($phase & PHP_OUTPUT_HANDLER_START) && ($phase & PHP_OUTPUT_HANDLER_FINAL);
+    $accepte = isset($_SERVER['HTTP_ACCEPT_ENCODING']) && strpos($_SERVER['HTTP_ACCEPT_ENCODING'], 'gzip') !== false;
+    if (!$complet || !$accepte || strlen($html) < 1024 || headers_sent() || !function_exists('gzencode') || ini_get('zlib.output_compression')) { return $html; }
+    foreach (headers_list() as $l) { if (stripos($l, 'Content-Encoding:') === 0) { return $html; } }
+    $gz = gzencode($html, 5);
+    if ($gz === false) { return $html; }
+    header('Content-Encoding: gzip'); header('Vary: Accept-Encoding');
+    return $gz;
+}
 function h($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
 require dirname(__FILE__) . '/calculs.php'; // num(), catCam(), retroLigne()
 require dirname(__FILE__) . '/qonto.php';
@@ -393,6 +414,8 @@ if ($vue === 'production') {
     // Total à rétrocéder par mois (même calcul que le bordereau) + nb de contrats distincts
     $mN = array(); $mP = array(); $gN = array(); $gP = array();
     for ($i = 1; $i <= 12; $i++) { $mN[$i] = 0; $mP[$i] = 0; $gN[$i] = array(); $gP[$i] = array(); }
+    // Année en cours : l'année précédente n'est comparée que jusqu'au même jour et à la même heure.
+    $enCours = ($annee === (int) date('Y')); $repere = date('m-d H:i:s'); $totRetroPDate = 0;
     foreach ($rows as $r) {
         $ts = strtotime($r['date_demande']); if (!$ts) { continue; }
         $y = (int) date('Y', $ts); $m = (int) date('n', $ts);
@@ -406,11 +429,14 @@ if ($vue === 'production') {
         if ($rcdr <= 0) { $rcdr = 0; } if ($hono <= 0) { $hono = 0; }
         $retro = $rcdr + $hono;
         if ($y === $annee)         { $mN[$m] += $retro; $gN[$m][(int) $r['gid']] = 1; }
-        elseif ($y === $anneePrec) { $mP[$m] += $retro; $gP[$m][(int) $r['gid']] = 1; }
+        elseif ($y === $anneePrec) {
+            $mP[$m] += $retro; $gP[$m][(int) $r['gid']] = 1;
+            if (!$enCours || date('m-d H:i:s', $ts) <= $repere) { $totRetroPDate += $retro; }
+        }
     }
     $totRetroN = 0; $totRetroP = 0; $totNbN = 0; $totNbP = 0;
     for ($i = 1; $i <= 12; $i++) { $totRetroN += $mN[$i]; $totRetroP += $mP[$i]; $totNbN += count($gN[$i]); $totNbP += count($gP[$i]); }
-    $evol = ($totRetroP > 0) ? round(($totRetroN - $totRetroP) / $totRetroP * 100, 1) : null;
+    $evol = ($totRetroPDate > 0) ? round(($totRetroN - $totRetroPDate) / $totRetroPDate * 100, 1) : null;
 
     $moisLbl = array('Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc');
     $retroN = array(); $retroP = array(); $nbN = array(); $nbP = array();
@@ -517,7 +543,7 @@ if ($vue === 'production') {
         <div class="stat"><b><?php echo $totNbN; ?></b><span>Contrats <?php echo $annee; ?></span></div>
         <div class="stat hl"><b><?php echo euros($totRetroN); ?></b><span>À rétrocéder <?php echo $annee; ?></span></div>
         <div class="stat"><b><?php echo euros($totRetroP); ?></b><span>À rétrocéder <?php echo $anneePrec; ?></span></div>
-        <div class="stat"><b style="color:<?php echo ($evol !== null && $evol < 0) ? '#c02b2b' : '#1a7d49'; ?>"><?php echo $evol === null ? '—' : ($evol > 0 ? '+' : '') . $evol . ' %'; ?></b><span>Évolution vs <?php echo $anneePrec; ?></span></div>
+        <div class="stat"><b style="color:<?php echo ($evol !== null && $evol < 0) ? '#c02b2b' : '#1a7d49'; ?>"><?php echo $evol === null ? '—' : ($evol > 0 ? '+' : '') . number_format($evol, 1, ',', ' ') . ' %'; ?></b><span>Évolution vs <?php echo $anneePrec; ?><?php echo $enCours && $totRetroPDate > 0 ? ' à la même date (' . euros($totRetroPDate) . ')' : ''; ?></span></div>
         <?php if ($estAnneeCourante): ?>
         <div class="stat" style="border-color:#d98a00"><b style="color:#d98a00"><?php echo euros($projMois); ?></b><span>Potentiel <?php echo $moisNom; ?> (projection) · réalisé <?php echo euros($realiseMois); ?> en <?php echo $joursEcoules; ?>/<?php echo $joursMois; ?> j</span></div>
         <?php endif; ?>
@@ -954,9 +980,25 @@ if ($vue === 'activite') {
         $mcj = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g
                              WHERE g.id_app IN ($in) AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?", $p);
     }
-    // Ensemble des courtiers iframeurs = groupe GP (MCJ inclus).
-    $gp = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
-                        WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?", array($debut));
+    // Ensemble des courtiers iframeurs = groupe GP (MCJ inclus) : une seule lecture de la base pour le modèle, la période choisie
+    // et les mêmes dates l'an dernier (détail par iframeur).
+    $debN1 = date('Y-m-d', actAnMoins1(strtotime($date_deb)));
+    $finN1 = date('Y-m-d', actAnMoins1(strtotime($date_fin)));
+    $nomsGp = array();
+    foreach ($pdo->query("SELECT id, societe, nom, prenom FROM jl_app WHERE lettrage = 'GP'")->fetchAll() as $r) {
+        $nomsGp[(int) $r['id']] = ($r['societe'] !== '' && $r['societe'] !== null) ? $r['societe'] : trim($r['nom'] . ' ' . $r['prenom']);
+    }
+    $gp = array(); $gpN1 = array(); $gpPer = array();
+    $st = $pdo->prepare("SELECT g.date_demande AS d, g.id_app FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
+                         WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND g.date_demande >= ?");
+    $st->execute(array(min($debut, $debN1 . ' 00:00:00', $date_deb . ' 00:00:00')));
+    while ($r = $st->fetch()) {
+        $t = strtotime($r['d']); if (!$t) { continue; }
+        $j = substr($r['d'], 0, 10);
+        if ($r['d'] >= $debut) { $gp[] = $t; }
+        if ($j >= $debN1 && $j <= $finN1) { $gpN1[] = array('t' => $t, 'app' => (int) $r['id_app']); }
+        if ($j >= $date_deb && $j <= $date_fin) { $gpPer[] = $t; }
+    }
     // GP d'abord : sa saisonnalité de l'an dernier (le marché) sert aussi au modèle de MCJ, sans historique N-1.
     // Calibration des fourchettes mise en cache pour la journée (hors public_html).
     $cacheCal = function ($qui) use ($now) { return dirname(dirname(__FILE__)) . '/mcj_api_data/prevision_cache/' . $qui . '-' . date('Y-m-d', $now) . '.json'; };
@@ -965,21 +1007,6 @@ if ($vue === 'activite') {
     $A = activiteCalcul($mcj, $now, $G['comptes'], $cacheMcj);
 
     // ── Période choisie : iframeurs aux mêmes dates l'an dernier (détail par iframeur) et cette année ──
-    $debN1 = date('Y-m-d', actAnMoins1(strtotime($date_deb)));
-    $finN1 = date('Y-m-d', actAnMoins1(strtotime($date_fin)));
-    $st = $pdo->prepare("SELECT g.date_demande AS d, g.id_app, a.societe, a.nom, a.prenom FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
-                         WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND DATE(g.date_demande) BETWEEN ? AND ?");
-    $st->execute(array($debN1, $finN1));
-    $gpN1 = array(); $nomsGp = array();
-    foreach ($st->fetchAll() as $r) {
-        $t = strtotime($r['d']); if (!$t) { continue; }
-        $gpN1[] = array('t' => $t, 'app' => (int) $r['id_app']);
-        if (!isset($nomsGp[(int) $r['id_app']])) {
-            $nomsGp[(int) $r['id_app']] = ($r['societe'] !== '' && $r['societe'] !== null) ? $r['societe'] : trim($r['nom'] . ' ' . $r['prenom']);
-        }
-    }
-    $gpPer = $horodatages("SELECT g.date_demande AS d FROM jl_garantie g INNER JOIN jl_app a ON a.id = g.id_app
-                           WHERE a.lettrage = 'GP' AND g.num_contrat <> '' AND g.status = 'V' AND DATE(g.date_demande) BETWEEN ? AND ?", array($date_deb, $date_fin));
     $IF = activiteIframeurs($gpN1, $gpPer, $nomsGp, $date_deb, $date_fin, $now);
 
     // Rétro MCJ sur la période (même calcul que la Production), contrats validés.
@@ -1641,6 +1668,16 @@ if ($vue === 'compta') {
     $dec = ($qontoOk && $annee === $anCourant) ? pvDecalageEncaissement($Rs, $Es, $Ds, (int) date('n')) : null;
     $L = ($dec && $dec['fiable']) ? $dec['L'] : 1;
     $rappro = array(); $resteAPercevoir = 0.0;
+    if ($qontoOk && $annee === $anCourant) { // fin de l'année précédente, payée cette année (en janvier : la rétro de décembre)
+        for ($m = 13 - $L; $m <= 12; $m++) {
+            $mp = $m + $L - 12; $du = $prodMoisP[$m];
+            if ($mp < 1 || !($du > 0)) { continue; }
+            $paye = $mp <= $maxMois ? $Es[12 + $mp - 1] : null;
+            $echu = $mp < (int) date('n');
+            if (!$echu) { $resteAPercevoir += $paye !== null ? max(0, $du - $paye) : $du; }
+            $rappro[$m - 12] = array('du' => $du, 'mp' => $mp, 'paye' => $paye, 'echu' => $echu);
+        }
+    }
     if ($qontoOk) {
         for ($m = 1; $m <= $maxMois; $m++) {
             $mp = $m + $L; $du = $prodMois[$m]['retro'];
@@ -1844,7 +1881,7 @@ if ($vue === 'compta') {
                     <thead><tr><th>Rétro de</th><th class="num">Due</th><th class="num">Encaissé</th><th class="num">Écart</th></tr></thead>
                     <tbody>
                     <?php foreach ($rappro as $m => $v): $ec = $v['paye'] === null ? null : $v['paye'] - $v['du']; ?>
-                        <tr><td><?php echo $moisLbl[$m - 1]; ?> <span class="muted">→ <?php echo $v['mp'] <= 12 ? $moisLbl[$v['mp'] - 1] : $moisLbl[$v['mp'] - 13] . ' ' . ($annee + 1); ?></span></td>
+                        <tr><td><?php echo $m >= 1 ? $moisLbl[$m - 1] : $moisLbl[$m + 11] . ' ' . ($annee - 1); ?> <span class="muted">→ <?php echo $v['mp'] <= 12 ? $moisLbl[$v['mp'] - 1] : $moisLbl[$v['mp'] - 13] . ' ' . ($annee + 1); ?></span></td>
                             <td class="num"><?php echo euros($v['du']); ?></td>
                             <td class="num"><?php echo $v['paye'] === null ? '<span class="muted">' . ($v['mp'] > 12 && $annee < $anCourant ? 'en ' . ($annee + 1) : 'à venir') . '</span>' : euros($v['paye']) . ($v['echu'] ? '' : ' <span class="muted">(en cours)</span>'); ?></td>
                             <td class="num <?php echo $ec !== null && $v['echu'] && $ec < -1 ? 'neg' : ''; ?>"><?php echo $ec === null || !$v['echu'] ? '—' : ($ec >= 0 ? '+' : '') . euros($ec); ?></td></tr>
