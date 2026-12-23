@@ -3,4 +3,5 @@ auth.ini
 notif.ini
 .last_devis
 logs/*.log
+logs/alerte_ventes.json*
 qonto.ini
