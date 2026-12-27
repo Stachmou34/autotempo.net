@@ -11,7 +11,7 @@ require __DIR__ . '/cron_common.php';
 if (!$ids) { fwrite(STDERR, "Aucun apporteur REYNARD\n"); exit(0); }
 
 // Alerte « plus aucune vente » (un problème ici ne doit jamais bloquer les e-mails de devis).
-try { surveillerVentes($pdo, $ids, $apInfo, $EMAIL_TO, $EMAIL_FROM); }
+try { surveillerVentes($pdo, $ids, $apInfo, $EMAIL_ALERTE, $EMAIL_FROM); }
 catch (Exception $e) { logCron('alerte_ventes', 'ERREUR : ' . $e->getMessage()); }
 catch (Throwable $e) { logCron('alerte_ventes', 'ERREUR : ' . $e->getMessage()); }
 

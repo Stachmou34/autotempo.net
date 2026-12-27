@@ -18,6 +18,7 @@ if (!$db) { fwrite(STDERR, "db.ini manquant\n"); exit(1); }
 $notif = is_file($DIR . '/notif.ini') ? parse_ini_file($DIR . '/notif.ini') : array();
 $EMAIL_TO   = isset($notif['email']) ? trim($notif['email']) : '';
 $EMAIL_FROM = isset($notif['from']) && trim($notif['from']) !== '' ? trim($notif['from']) : 'noreply@autotempo.net';
+$EMAIL_ALERTE = isset($notif['email_alerte']) && trim($notif['email_alerte']) !== '' ? trim($notif['email_alerte']) : $EMAIL_TO; // alertes de vente
 if ($EMAIL_TO === '') { fwrite(STDERR, "notif.ini : adresse 'email' destinataire manquante\n"); exit(1); }
 
 // ── Connexion ─────────────────────────────────────────────────────
@@ -27,7 +28,7 @@ try {
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 } catch (Exception $e) {
-    if (function_exists('alerteBase')) { alerteBase($EMAIL_TO, $EMAIL_FROM); } // passage toutes les 10 minutes seulement (cron_devis.php)
+    if (function_exists('alerteBase')) { alerteBase($EMAIL_ALERTE, $EMAIL_FROM); } // passage toutes les 10 minutes seulement (cron_devis.php)
     fwrite(STDERR, 'Connexion DB : ' . $e->getMessage() . "\n"); exit(1);
 }
 
