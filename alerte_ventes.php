@@ -87,7 +87,7 @@ function avExaminer(&$etat, $contrats, $now) {
     return $messages;
 }
 
-/** Contrôle des ventes de tous les sites. Le premier passage envoie un e-mail qui confirme la mise en route. */
+/** Contrôle des ventes de tous les sites. Un e-mail confirme la mise en route au premier passage et à chaque changement d'adresse. */
 function surveillerVentes($pdo, $ids, $apInfo, $to, $from) {
     $now = time(); $in = implode(',', array_fill(0, count($ids), '?')); $contrats = array(); $apSite = array();
     foreach ($ids as $id) { $apSite[$id] = trim($apInfo[$id]['societe']); }
@@ -97,13 +97,13 @@ function surveillerVentes($pdo, $ids, $apInfo, $to, $from) {
         $t = strtotime($r['date_demande']);
         if ($t) { $contrats[$apSite[(int) $r['id_app']]][(int) $r['id']] = $t; }
     }
-    $etat = avLire(); $premier = !isset($etat['sites']); unset($etat['panne']);
-    if ($premier) { $etat['sites'] = array(); }
+    $etat = avLire(); $confirmer = !isset($etat['adresse']) || $etat['adresse'] !== md5($to); unset($etat['panne']);
+    $etat['adresse'] = md5($to); if (!isset($etat['sites'])) { $etat['sites'] = array(); }
     $avant = $etat; $messages = avExaminer($etat['sites'], $contrats, $now);
     // L'état est enregistré avant l'envoi : sans lui, le même e-mail repartirait toutes les 10 minutes.
     if (!avEcrire($etat)) { logCron('alerte_ventes', 'ECHEC : impossible d\'ecrire ' . avFichier() . ' (aucune alerte envoyee)'); return; }
     $ok = true;
-    if ($premier) { $ok = envoyerMail($to, $from, 'Surveillance des ventes activée', gabaritMail('Surveillance des ventes activée', avMiseEnRoute($contrats, $now))); }
+    if ($confirmer) { $ok = envoyerMail($to, $from, 'Surveillance des ventes activée', gabaritMail('Surveillance des ventes activée', avMiseEnRoute($contrats, $now))); }
     foreach ($messages as $m) {
         $site = $m['site'];
         if ($m['type'] === 'reprise') {
@@ -124,8 +124,8 @@ function surveillerVentes($pdo, $ids, $apInfo, $to, $from) {
         if (!$envoye) { $etat['sites'][$site] = isset($avant['sites'][$site]) ? $avant['sites'][$site] : array('derniere' => $m['depuis'], 'alerte' => 0, 'vus' => array_keys($contrats[$site])); avEcrire($etat); }
         logCron('alerte_ventes', ($envoye ? 'Email envoye' : 'ECHEC envoi mail, nouvel essai dans 10 minutes') . ' : ' . $sujet);
     }
-    if ($premier) {
-        if (!$ok) { unset($etat['sites']); avEcrire($etat); }
+    if ($confirmer) {
+        if (!$ok) { unset($etat['adresse']); avEcrire($etat); }
         logCron('alerte_ventes', $ok ? 'Surveillance activee' : 'ECHEC envoi du mail de mise en route, nouvel essai dans 10 minutes');
     }
 }
